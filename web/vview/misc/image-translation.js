@@ -947,7 +947,6 @@ export class MenuOptionRetryTranslation extends MenuOptionRow
     {
         super({
             label: "There was an error translating this image",
-            onclick: (e) => this.value = !this.value,
             ...options
         });
 
@@ -970,7 +969,9 @@ export class MenuOptionRetryTranslation extends MenuOptionRow
         super.refresh();
 
         let error = ppixiv.imageTranslations.getTranslationError(this.mediaId);
-        this.visible = error;
+        this.visible = error != null;
+        if(error != null)
+            this.label = error;
     }
 }
 
@@ -1020,10 +1021,7 @@ function createTranslationSettingsWidget({ globalOptions, editOverrides })
                     ESP: "Spanish",
                     TRK: "Turkish",
                     UKR: "Ukrainian",
-                    VIN: "Vietnames",
-                    ARA: "Arabic",
-                    SRP: "Serbian",
-                    HRV: "Croatian",
+                    VIN: "Vietnamese",
                 },
             });
         },
@@ -1035,13 +1033,8 @@ function createTranslationSettingsWidget({ globalOptions, editOverrides })
                 settings,
                 label: "Translation engine",
                 values: {
-                    "gpt3.5": "GPT3.5",
-                    googleL: "Google",
-                    youdao: "Youdao",
-                    baidu: "Baidu",
+                    offline: "GPT-6-luna",
                     deepl: "DeepL",
-                    papago: "Papago",
-                    offline: "Offline",
                     none: "None (remove text)",
                 },
             });
@@ -1066,7 +1059,7 @@ function createTranslationSettingsWidget({ globalOptions, editOverrides })
                     S: "1024x1024",
                     M: "1536x1536",
                     L: "2048x2048",
-                    XL: "2560x2560",
+                    X: "2560x2560",
                 },
             });
         },
@@ -1078,6 +1071,7 @@ function createTranslationSettingsWidget({ globalOptions, editOverrides })
                 settings,
                 label: "Text direction",
                 values: {
+                    default: "Follow language",
                     auto: "Automatic",
                     h: "Horizontal",
                     v: "Vertical",
