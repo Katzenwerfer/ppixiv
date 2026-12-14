@@ -26,6 +26,9 @@ const SocketIdleTimeoutMs = 15 * 1000;
 const PollIntervalMs = 2 * 1000;
 const MaxPollFailures = 5;
 
+const safeSetTimeout = (fn, ms) => (globalThis.realSetTimeout ?? setTimeout)(fn, ms);
+const safeClearTimeout = (id) => (globalThis.realClearTimeout ?? clearTimeout)(id);
+
 const CotransErrorMessages = {
     "error-provider-quota": "Translation provider quota exhausted. Switch to GPT-6-luna in translation settings or retry later.",
     "error-provider-auth": "Translation provider authentication failed. Try switching translation engine.",
@@ -594,9 +597,9 @@ export default class ImageTranslations extends EventTarget
 
             let cleanup = () => {
                 settled = true;
-                clearTimeout(deadlineTimer);
-                clearTimeout(idleTimer);
-                clearTimeout(pollTimer);
+                safeClearTimeout(deadlineTimer);
+                safeClearTimeout(idleTimer);
+                safeClearTimeout(pollTimer);
                 closeSocket();
             };
 
@@ -691,7 +694,7 @@ export default class ImageTranslations extends EventTarget
                 }
 
                 if(!settled)
-                    pollTimer = setTimeout(poll, PollIntervalMs);
+                    pollTimer = safeSetTimeout(poll, PollIntervalMs);
             };
 
             let startPolling = () => {
@@ -699,17 +702,17 @@ export default class ImageTranslations extends EventTarget
                     return;
 
                 polling = true;
-                clearTimeout(idleTimer);
+                safeClearTimeout(idleTimer);
                 closeSocket();
                 poll();
             };
 
             let resetIdleTimer = () => {
-                clearTimeout(idleTimer);
-                idleTimer = setTimeout(startPolling, SocketIdleTimeoutMs);
+                safeClearTimeout(idleTimer);
+                idleTimer = safeSetTimeout(startPolling, SocketIdleTimeoutMs);
             };
 
-            deadlineTimer = setTimeout(() => {
+            deadlineTimer = safeSetTimeout(() => {
                 fail(`Translation timed out for ${pageMediaId}. Please retry.`);
             }, StatusTimeoutMs);
 
