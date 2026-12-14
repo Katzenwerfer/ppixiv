@@ -210,8 +210,10 @@ export default class SavedSearchTags
         if(startIdx == -1)
             return [-1, -1];
 
-        // Find the end of the group.
-        for(let idx = startIdx+1; idx < recentTags.length; ++idx)
+        // Find the end of the group.  When sectionName is null, check from index 0 so an
+        // empty recent list ending at a section header at index 0 returns [0, 0].
+        let scanStart = sectionName == null ? startIdx : startIdx + 1;
+        for(let idx = scanStart; idx < recentTags.length; ++idx)
         {
             let group = recentTags[idx];
             if(!(group instanceof Object) || group.type != "section")
@@ -226,18 +228,23 @@ export default class SavedSearchTags
     // Delete the given group and all tags inside it.
     static deleteGroup(group)
     {
-        let [startIdx, endIdx] = this._findGroupRange(group);
+        let recentTags = this.data();
+        let [startIdx, endIdx] = this._findGroupRange(group, { data: recentTags });
         if(startIdx == -1)
             return;
 
         let count = endIdx - startIdx;
+        if(count == 0)
+            return;
 
-        let recentTags = ppixiv.settings.get("recent-tag-searches") || [];
         recentTags.splice(startIdx, count);
         ppixiv.settings.set("recent-tag-searches", recentTags);
 
         window.dispatchEvent(new Event("recent-tag-searches-changed"));
-        ppixiv.message.show(`Group "${group}" deleted`);
+        if(group == null)
+            ppixiv.message.show("Recent searches cleared");
+        else
+            ppixiv.message.show(`Group "${group}" deleted`);
     }
     
     // Rename a group.  The new name must not already exist.
