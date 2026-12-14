@@ -2,7 +2,7 @@
 // @name        ppixiv - Translation Fixes
 // @author      Katzenwerfer
 // @namespace   katzenwerfer-ppixiv
-// @version     1.0.0
+// @version     1.0.1
 // @description Companion fix for upstream ppixiv: fixes Cotrans image translation API compatibility, WebSocket polling fallback, caching/download bugs, and translation settings UI.
 // @match       https://www.pixiv.net/*
 // @run-at      document-start
@@ -12,6 +12,17 @@
 (() => {
     if(window.top !== window.self)
         return;
+
+    // Capture native timers before ppixiv's AppStartup blocks window.setTimeout/setInterval
+    // and prefer window.realSetTimeout/realSetInterval when available.
+    const nativeSetTimeout = window.realSetTimeout || window.setTimeout;
+    const nativeClearTimeout = window.realClearTimeout || window.clearTimeout;
+    const nativeSetInterval = window.realSetInterval || window.setInterval;
+    const nativeClearInterval = window.realClearInterval || window.clearInterval;
+    const safeSetTimeout = (fn, ms) => (window.realSetTimeout || nativeSetTimeout).call(window, fn, ms);
+    const safeClearTimeout = (id) => (window.realClearTimeout || nativeClearTimeout).call(window, id);
+    const safeSetInterval = (fn, ms) => (window.realSetInterval || nativeSetInterval).call(window, fn, ms);
+    const safeClearInterval = (id) => (window.realClearInterval || nativeClearInterval).call(window, id);
 
     const MaxParallelTranslationRequests = 3;
     const StatusTimeoutMs = 10 * 60 * 1000;
@@ -128,7 +139,7 @@
 
     function sleep(ms)
     {
-        return new Promise((resolve) => setTimeout(resolve, ms));
+        return new Promise((resolve) => safeSetTimeout(resolve, ms));
     }
 
     function preloadImages(urls)
@@ -436,7 +447,11 @@
                 {
                     let text = labelEl.textContent?.trim();
                     if(DeprecatedEngineLabels.has(text))
+                    {
                         item.hidden = true;
+                        if(item.style)
+                            item.style.display = "none";
+                    }
                     else if(text === "Offline")
                         labelEl.textContent = "GPT-6-luna";
                 }
@@ -449,7 +464,11 @@
                 {
                     let text = labelEl.textContent?.trim();
                     if(UnsupportedLanguageLabels.has(text))
+                    {
                         item.hidden = true;
+                        if(item.style)
+                            item.style.display = "none";
+                    }
                     else if(text === "Vietnames")
                         labelEl.textContent = "Vietnamese";
                 }
@@ -463,6 +482,37 @@
                 {
                     for(let [item, labelEl] of labelMap.entries())
                         item.classList.toggle("selected", labelEl.textContent?.trim() === "2560x2560");
+                }
+            }
+        }
+
+        // Closed dropdown buttons inside settings pages: relabel Offline -> GPT-6-luna,
+        // Vietnames -> Vietnamese, and show 2560x2560 when size is "X".
+        for(let btn of document.querySelectorAll(".settings-page .menu-dropdown-button"))
+        {
+            let row = btn.closest(".menu-toggle");
+            let rowLabel = row?.querySelector(":scope > .label-box > .label")?.textContent?.trim();
+            let btnLabel = btn.querySelector(".label");
+            if(!btnLabel)
+                continue;
+
+            let btnText = btnLabel.textContent?.trim();
+            if(rowLabel === "Translation engine" && btnText === "Offline")
+            {
+                btnLabel.textContent = "GPT-6-luna";
+            }
+            else if(rowLabel === "Language" && btnText === "Vietnames")
+            {
+                btnLabel.textContent = "Vietnamese";
+            }
+            else if(rowLabel === "Translation resolution")
+            {
+                let activeSize = getActiveTranslationSize(ppixiv);
+                if(activeSize === "X" || activeSize === "XL")
+                {
+                    if(btnText !== "2560x2560")
+                        btnLabel.textContent = "2560x2560";
+                    btn.classList.add("selected");
                 }
             }
         }
@@ -505,7 +555,9 @@
         };
 
         let observer = new MutationObserver(schedulePatch);
-        observer.observe(document.documentElement, { childList: true, subtree: true });
+        observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+        for(let key of ["translation_translator", "translation_size", "translation_language"])
+            ppixiv.settings.addEventListener(key, schedulePatch);
         patchSettingsDom(ppixiv);
     }
 
@@ -699,9 +751,9 @@
 
                 let cleanup = () => {
                     settled = true;
-                    clearTimeout(deadlineTimer);
-                    clearTimeout(idleTimer);
-                    clearTimeout(pollTimer);
+                    safeClearTimeout(deadlineTimer);
+                    safeClearTimeout(idleTimer);
+                    safeClearTimeout(pollTimer);
                     closeSocket();
                 };
 
@@ -791,7 +843,7 @@
                     }
 
                     if(!settled)
-                        pollTimer = setTimeout(poll, PollIntervalMs);
+                        pollTimer = safeSetTimeout(poll, PollIntervalMs);
                 };
 
                 let startPolling = () => {
@@ -799,17 +851,17 @@
                         return;
 
                     polling = true;
-                    clearTimeout(idleTimer);
+                    safeClearTimeout(idleTimer);
                     closeSocket();
                     poll();
                 };
 
                 let resetIdleTimer = () => {
-                    clearTimeout(idleTimer);
-                    idleTimer = setTimeout(startPolling, SocketIdleTimeoutMs);
+                    safeClearTimeout(idleTimer);
+                    idleTimer = safeSetTimeout(startPolling, SocketIdleTimeoutMs);
                 };
 
-                deadlineTimer = setTimeout(() => {
+                deadlineTimer = safeSetTimeout(() => {
                     fail(`Translation timed out for ${pageMediaId}. Please retry.`);
                 }, StatusTimeoutMs);
 
@@ -1033,11 +1085,25 @@
 
     if(!tryInit())
     {
+        let onEventInit = () => {
+            if(tryInit())
+            {
+                window.removeEventListener("DOMContentLoaded", onEventInit);
+                window.removeEventListener("click", onEventInit, true);
+            }
+        };
+        window.addEventListener("DOMContentLoaded", onEventInit);
+        window.addEventListener("click", onEventInit, true);
+
         let attempts = 0;
-        let timer = setInterval(() => {
+        let timer = safeSetInterval(() => {
             attempts += 1;
             if(tryInit() || attempts >= 600)
-                clearInterval(timer);
+            {
+                safeClearInterval(timer);
+                window.removeEventListener("DOMContentLoaded", onEventInit);
+                window.removeEventListener("click", onEventInit, true);
+            }
         }, 50);
     }
 })();
