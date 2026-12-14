@@ -64,7 +64,7 @@ export default class Settings extends EventTarget
         this.configure("translation_low_res", { defaultValue: false });
         this.configure("translation_size", { defaultValue: "M" });
         this.configure("translation_translator", { defaultValue: "offline" });
-        this.configure("translation_direction", { defaultValue: "auto" });
+        this.configure("translation_direction", { defaultValue: "default" });
         this.configure("translation_language", { defaultValue: "ENG" });
 
         // Run any one-time settings migrations.

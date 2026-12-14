@@ -52,7 +52,7 @@ export function normalizeTranslationSettings(settings={})
 
     let translator = SupportedTranslators.has(settings.translator) ? settings.translator : "offline";
     let target_language = SupportedLanguages.has(settings.target_language) ? settings.target_language : "ENG";
-    let direction = SupportedDirections.has(settings.direction) ? settings.direction : "auto";
+    let direction = SupportedDirections.has(settings.direction) ? settings.direction : "default";
     let detector = SupportedDetectors.has(settings.detector) ? settings.detector : "default";
 
     return {
@@ -1075,9 +1075,9 @@ function createTranslationSettingsWidget({ globalOptions, editOverrides })
                 label: "Text direction",
                 values: {
                     default: "Follow language",
-                    auto: "Automatic",
-                    h: "Horizontal",
-                    v: "Vertical",
+                    auto: "Follow image",
+                    h: "All horizontal",
+                    v: "All vertical",
                 },
             });
         },        
