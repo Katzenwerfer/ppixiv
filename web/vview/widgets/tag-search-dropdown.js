@@ -50,6 +50,7 @@ export class TagSearchBoxWidget extends widget
                     parent: this,
                     savedPosition: this._savedDropdownPosition,
                     textPrompt: (args) => this.textPrompt(args),
+                    confirmPrompt: (args) => this.confirmPrompt(args),
                     ...options,
                 });
 
@@ -155,7 +156,7 @@ export class TagSearchBoxWidget extends widget
 
 class TagSearchDropdownWidget extends widget
 {
-    constructor({inputElement, savedPosition, textPrompt, ...options})
+    constructor({inputElement, savedPosition, textPrompt, confirmPrompt, ...options})
     {
         super({...options, template: `
             <div class="search-history input-dropdown" tabindex=1>
@@ -177,6 +178,7 @@ class TagSearchDropdownWidget extends widget
         this._disableAutocompleteUntil = 0;
         this.savedPosition = savedPosition;
         this.textPrompt = textPrompt;
+        this.confirmPrompt = confirmPrompt;
 
         // Find the <input>.
         this._inputElement = inputElement.querySelector("input");
@@ -563,7 +565,7 @@ class TagSearchDropdownWidget extends widget
                         Delete this group and all tags inside it?  This can't be undone.`;
                     }
 
-                    let result = await this.parent.confirmPrompt({ header, text });
+                    let result = await this.confirmPrompt({ header, text });
                     if(!result)
                         return;
                 }
