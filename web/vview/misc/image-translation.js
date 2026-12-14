@@ -159,6 +159,7 @@ export default class ImageTranslations extends EventTarget
         // exceptions for failed translations.
         this._translations = new Map();
         this._translationRequests = new Map();
+        this._forceRetryIds = new Set();
         this._settingsToId = new Map();
         this._mediaIdSettingsOverrides = new Map();
 
@@ -182,6 +183,7 @@ export default class ImageTranslations extends EventTarget
     // have changed.
     _callTranslationUrlsListeners()
     {
+        this._refreshTranslationIndicator();
         this.dispatchEvent(new Event("translation-urls-changed"));
     }
 
@@ -259,20 +261,23 @@ export default class ImageTranslations extends EventTarget
             if(this._translationRequests.size >= MaxParallelTranslationRequests)
                 break;
 
-            // XXX: this is settings-specific
             let pageMediaId = helpers.mediaId.getMediaIdForPage(mediaId, page);
+            let settings = this._settingsForImage(pageMediaId);
+            let requestId = this._getIdForMediaId(pageMediaId);
 
             // Skip this page if we already have it, or if a request is already queued.
-            if(this._translations.has(this._getIdForMediaId(pageMediaId)) || this._translationRequests.has(this._getIdForMediaId(pageMediaId)))
+            if(this._translations.has(requestId) || this._translationRequests.has(requestId))
                 continue;
 
+            let forceRetry = this._forceRetryIds.delete(requestId);
+
             // Start this translation.
-            let promise = this._getMediaIdTranslation(pageMediaId, page);
-            this._translationRequests.set(this._getIdForMediaId(pageMediaId), promise);
+            let promise = this._getMediaIdTranslation(pageMediaId, page, requestId, settings, { forceRetry });
+            this._translationRequests.set(requestId, promise);
 
             // Remove the request from the list when the promise finishes.
             promise.finally(() => {
-                this._translationRequests.delete(this._getIdForMediaId(pageMediaId), promise);
+                this._translationRequests.delete(requestId);
             });
 
             promise.then(async() => {
@@ -301,17 +306,19 @@ export default class ImageTranslations extends EventTarget
         helpers.html.setDataSet(document.documentElement.dataset, "loadingTranslation", showLoadingIndicator);
     }
 
-    async _getMediaIdTranslation(mediaId, page)
+    async _getMediaIdTranslation(mediaId, page, requestId=null, settings=null, { forceRetry=false }={})
     {
         console.log(`Requesting translation for ${mediaId}`);
 
         let mediaInfo = ppixiv.mediaCache.getMediaInfoSync(mediaId, { full: true });
         console.assert(mediaInfo != null);
 
-        // Request the low-res version of the image.
+        settings = settings ?? this._settingsForImage(mediaId);
+        requestId = requestId ?? this._getIdForMediaId(mediaId);
+
         let translationUrl;
         try {
-            translationUrl = await this._translateImage(mediaInfo, page);
+            translationUrl = await this._translateImage(mediaInfo, page, settings, { forceRetry });
         } catch(e) {
             // Only log this as an error if it's something other than a TranslationError, so
             // we don't spam stack traces for API errors.
@@ -334,8 +341,8 @@ export default class ImageTranslations extends EventTarget
         if(translationUrl != null && !(translationUrl instanceof Error))
             helpers.other.preloadImages([translationUrl]);
 
-        // Store the translation URL.
-        this._translations.set(this._getIdForMediaId(mediaId), translationUrl);
+        // Store the translation URL under the captured request key.
+        this._translations.set(requestId, translationUrl);
 
         // Trigger a refresh for this image now that we have its translation image.
         this._callTranslationUrlsListeners();
@@ -373,13 +380,12 @@ export default class ImageTranslations extends EventTarget
             return null;
     }
 
-    // If a translation failed with an error, clear the error so it can be retried.
+    // Clear any cached translation or error for mediaId and force a fresh retry.
     retryTranslation(mediaId)
     {
         let id = this._getIdForMediaId(mediaId);
-        let url = this._translations.get(id);
-        if(url instanceof Error)
-            this._translations.delete(id);
+        this._translations.delete(id);
+        this._forceRetryIds.add(id);
 
         this._checkTranslationQueue();
         this._callTranslationUrlsListeners();
@@ -804,18 +810,37 @@ export default class ImageTranslations extends EventTarget
         let canvas = document.createElement("canvas");
         let context = canvas.getContext("2d");
         let createdCanvas = false;
-        for(let imageUrl of [
-            url, translationUrl,
-        ])
+        for(let [idx, imageUrl] of [url, translationUrl].entries())
         {
-            // Download the image.  We need to use downloadPixivImage for both of these images, since
-            // neither supports CORS.
-            let arrayBuffer = await downloadPixivImage(imageUrl);
-            let blob = new Blob([arrayBuffer]);
-            let imageBlobUrl = URL.createObjectURL(blob);
-
             let img = document.createElement("img");
-            img.src = imageBlobUrl;
+            let blobUrlToRevoke = null;
+
+            if(imageUrl.startsWith("data:"))
+            {
+                img.src = imageUrl;
+            }
+            else
+            {
+                let blob = null;
+                if(idx === 1)
+                {
+                    try {
+                        let response = await fetch(imageUrl);
+                        if(response.ok)
+                            blob = await response.blob();
+                    } catch { }
+                }
+
+                if(blob == null)
+                {
+                    let arrayBuffer = await downloadPixivImage(imageUrl);
+                    blob = new Blob([arrayBuffer]);
+                }
+
+                blobUrlToRevoke = URL.createObjectURL(blob);
+                img.src = blobUrlToRevoke;
+            }
+
             try {
                 let imageLoadResult = await helpers.other.waitForImageLoad(img);
                 if(imageLoadResult == "failed")
@@ -824,7 +849,8 @@ export default class ImageTranslations extends EventTarget
                     return null;
                 }
             } finally {
-                URL.revokeObjectURL(imageBlobUrl);
+                if(blobUrlToRevoke != null)
+                    URL.revokeObjectURL(blobUrlToRevoke);
             }
 
             // Set up the canvas when we get the main image.
@@ -858,24 +884,26 @@ export default class ImageTranslations extends EventTarget
                 return this._translations.has(this._getIdForMediaId(mediaId));
             }
 
-            // Just resolve now if the result is already ready.
-            if(isReady())
+            // Just resolve now if the result is already ready or already aborted.
+            if(signal?.aborted || isReady())
             {
                 resolve();
                 return;
             }
 
-            // mediamodified will be fired when we get a translation, and also if translations
-            // are disabled while we're waiting.
-            let cleanupAbort =  new AbortController();
+            let cleanupAbort = new AbortController();
+            let done = () => {
+                cleanupAbort.abort();
+                resolve();
+            };
 
-            ppixiv.mediaCache.addEventListener("mediamodified", (e) => {
+            this.addEventListener("translation-urls-changed", () => {
                 if(isReady())
-                {
-                    cleanupAbort.abort();
-                    resolve();
-                }
+                    done();
             }, { signal: cleanupAbort.signal });
+
+            if(signal)
+                signal.addEventListener("abort", done, { once: true, signal: cleanupAbort.signal });
         });
     }
 }
