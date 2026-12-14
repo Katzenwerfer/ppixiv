@@ -12,6 +12,115 @@ import { MenuOptionOptionsSetting, MenuOptionToggleSetting, MenuOptionToggle, Me
 // for sanity we set a request limit.
 const MaxParallelTranslationRequests = 3;
 
+const SupportedLanguages = new Set([
+    "CHS", "CHT", "CSY", "NLD", "ENG", "FRA", "DEU", "HUN", "ITA", "JPN",
+    "KOR", "PLK", "PTB", "ROM", "RUS", "ESP", "TRK", "UKR", "VIN",
+]);
+const SupportedSizes = new Set(["S", "M", "L", "X"]);
+const SupportedTranslators = new Set(["offline", "deepl", "none"]);
+const SupportedDirections = new Set(["default", "auto", "h", "v"]);
+const SupportedDetectors = new Set(["default", "ctd"]);
+
+const StatusTimeoutMs = 10 * 60 * 1000;
+const SocketIdleTimeoutMs = 15 * 1000;
+const PollIntervalMs = 2 * 1000;
+const MaxPollFailures = 5;
+
+const CotransErrorMessages = {
+    "error-provider-quota": "Translation provider quota exhausted. Switch to GPT-6-luna in translation settings or retry later.",
+    "error-provider-auth": "Translation provider authentication failed. Try switching translation engine.",
+    "error-provider-config": "Translation provider is misconfigured. Try switching translation engine.",
+    "error-worker": "Translation worker error. Please retry.",
+    "error-lang": "The selected language is not supported by this translator.",
+    "error-translating": "Translation service returned no text.",
+    "error-download": "Translation server failed to download the image.",
+    "error-upload": "Translation server failed to upload the result.",
+    "queue-full": "Translation queue is full. Please retry later.",
+    "file-too-large": "Image is too large to translate.",
+    "resize-crash": "Translation server could not process this image.",
+    "not_found": "Translation task expired or was not found. Please retry.",
+};
+
+export function normalizeTranslationSettings(settings={})
+{
+    let size = settings.size === "XL" ? "X" : settings.size;
+    if(!SupportedSizes.has(size))
+        size = "M";
+
+    let translator = SupportedTranslators.has(settings.translator) ? settings.translator : "offline";
+    let target_language = SupportedLanguages.has(settings.target_language) ? settings.target_language : "ENG";
+    let direction = SupportedDirections.has(settings.direction) ? settings.direction : "auto";
+    let detector = SupportedDetectors.has(settings.detector) ? settings.detector : "default";
+
+    return {
+        size,
+        translator,
+        target_language,
+        direction,
+        detector,
+        forceLowRes: Boolean(settings.forceLowRes),
+    };
+}
+
+export function isErrorStatus(status)
+{
+    return typeof status === "string" && (status === "error" || status.startsWith("error-"));
+}
+
+export function formatCotransError(code, errorId=null)
+{
+    if(typeof code === "string" && Object.prototype.hasOwnProperty.call(CotransErrorMessages, code))
+        return CotransErrorMessages[code];
+
+    let message = typeof code === "string" && code.length > 0 ? code : "Translation error";
+    if(errorId)
+        message += ` (ID: ${errorId})`;
+    return message;
+}
+
+export function detectImageMime(data)
+{
+    let u8 = data instanceof Uint8Array ? data : new Uint8Array(data);
+    if(u8.length >= 3 && u8[0] === 0xFF && u8[1] === 0xD8 && u8[2] === 0xFF)
+        return "image/jpeg";
+    if(u8.length >= 8 && u8[0] === 0x89 && u8[1] === 0x50 && u8[2] === 0x4E && u8[3] === 0x47)
+        return "image/png";
+    if(u8.length >= 6 && u8[0] === 0x47 && u8[1] === 0x49 && u8[2] === 0x46 && u8[3] === 0x38)
+        return "image/gif";
+    if(u8.length >= 12 &&
+       u8[0] === 0x52 && u8[1] === 0x49 && u8[2] === 0x46 && u8[3] === 0x46 &&
+       u8[8] === 0x57 && u8[9] === 0x45 && u8[10] === 0x42 && u8[11] === 0x50)
+        return "image/webp";
+    return "";
+}
+
+let _freshMaskSequence = 0;
+
+export function freshMaskUrl(url)
+{
+    try {
+        let parsed = new URL(url);
+        if(parsed.origin === "https://r2.cotrans.touhou.ai" &&
+           !parsed.username &&
+           !parsed.password &&
+           !parsed.search &&
+           !parsed.hash &&
+           /^\/mask\/[\w-]+\.png$/.test(parsed.pathname))
+        {
+            parsed.searchParams.set("_cotrans_retry", `${Date.now().toString(36)}-${++_freshMaskSequence}-${Math.random().toString(36).slice(2)}`);
+            return parsed.href;
+        }
+    } catch { }
+    return url;
+}
+
+export function apiUrlToWsUrl(apiBase)
+{
+    let url = new URL(apiBase);
+    url.protocol = url.protocol === "http:" ? "ws:" : "wss:";
+    return url.toString().replace(/\/+$/, "");
+}
+
 // Map from our settings to API fields:
 const AllSettings = {
     // If true, translate using a lower resolution Pixiv image.  This is usually good enough,
@@ -22,13 +131,13 @@ const AllSettings = {
     // S: 1024
     // M: 1536
     // L: 2048
-    // XL: 2560
+    // X: 2560
     translation_size: "size",
 
-    // gpt3.5, youdao, baidu, google, deepl, papago, offline
+    // offline (GPT-6-luna), deepl, none
     translation_translator: "translator",
 
-    // auto, h, v
+    // default, auto, h, v
     translation_direction: "direction",
 
     // CHS, CHT, JPN, ENG, KOR, VIN, CSY, NLD, FRA, DEU, HUN, ITA, PLK, PTB, ROM, RUS, UKR, ESP, TRK
@@ -290,7 +399,7 @@ export default class ImageTranslations extends EventTarget
         for(let [settingsKey, apiKey] of Object.entries(AllSettings))
             settings[apiKey] = overrides[settingsKey] ?? ppixiv.settings.get(settingsKey);
 
-        return settings;
+        return normalizeTranslationSettings(settings);
     }
 
     // Return a settings object for a single media ID.  This can be used interchangably with
@@ -367,11 +476,11 @@ export default class ImageTranslations extends EventTarget
         return `${mediaId}|${settingsId}`;
     }
 
-    // Request an image translation.  Return the translation URL, or an Exception object on error.
-    async _translateImage(mediaInfo, page)
+    // Request an image translation.  Return the translation URL, or throw TranslationError on error.
+    async _translateImage(mediaInfo, page, rawSettings=null, { forceRetry=false }={})
     {
         let pageMediaId = helpers.mediaId.getMediaIdForPage(mediaInfo.mediaId, page);
-        let settings = this._settingsForImage(mediaInfo.mediaId);
+        let settings = normalizeTranslationSettings(rawSettings ?? this._settingsForImage(mediaInfo.mediaId));
         let { size, translator, direction, detector, target_language, forceLowRes } = settings;
         let { url } = mediaInfo.getMainImageUrl(page, { forceLowRes });
         url = helpers.pixiv.adjustImageUrlHostname(url);
@@ -381,104 +490,255 @@ export default class ImageTranslations extends EventTarget
         let file = await downloadPixivImage(url);
         console.log(`Got image: ${url}`);
 
-        // Run preprocessing.  This isn't needed if we're using the low-res image,.
+        // Run preprocessing.  This isn't needed if we're using the low-res image.
         if(!forceLowRes)
             file = await this._preprocessImage(file);
+        else
+        {
+            let mime = detectImageMime(file);
+            file = new Blob([file], mime ? { type: mime } : undefined);
+        }
 
-        let translationApiUrl = ppixiv.settings.get("translation_api_url") + '/task/upload/v1';
+        let apiBase = (ppixiv.settings.get("translation_api_url") || "https://api.cotrans.touhou.ai").replace(/\/+$/, "");
+        let translationApiUrl = `${apiBase}/task/upload/v1`;
 
-        let response;
+        let formData = {
+            size,
+            translator,
+            direction,
+            detector,
+            target_language,
+            retry: forceRetry ? "true" : "false",
+            file,
+        };
+        if(file.type)
+            formData.mime = file.type;
+
+        let responseText;
         try {
             console.log(`Sending image for translation: ${url}`);
-            response = await sendRequest({
+            responseText = await sendRequest({
                 url: translationApiUrl,
                 method: "POST",
                 responseType: "text",
-                formData: {
-                    size, translator, direction, detector, target_language,
-                    retry: "false",
-                    file,
-                 },
+                formData,
             });
         } catch(e) {
-            throw new TranslationError(e);
+            throw new TranslationError(e instanceof Error ? e.message : String(e));
         }
 
-        response = JSON.parse(response);
-
-        // We expect to either get a request ID, an error, or a translation result.
-        let { id, error, translation_mask } = response;
-
-        if(error != null)
-            throw new TranslationError(`Translation error for ${pageMediaId}: ${error}`);
-
-        if(translation_mask != null)
-        {
-            console.log(`Cached translation result for ${pageMediaId}: ${translation_mask}`);
-            return translation_mask;
-        }
-
-        if(id == null)
-        {
-            // We didn't get anything, so we don't understand this response.
-            throw new TranslationError(`Unexpected translation response for ${pageMediaId}:`, response);
-        }
-
-        // Open the queue socket to wait for the result.
-        let websocket = new WebSocket(`wss://api.cotrans.touhou.ai/task/${id}/event/v1`);
-
-        if(!await helpers.other.waitForWebSocketOpened(websocket))
-            throw new TranslationError("Couldn't connect to translation socket");
-
-        // Handle messages from the socket.
+        let response;
         try {
-            while(1)
-            {
-                let data = await helpers.other.waitForWebSocketMessage(websocket);
-                if(data == null)
-                    throw new TranslationError(`Translation socket closed without a result: ${pageMediaId}`);;
+            response = JSON.parse(responseText);
+        } catch {
+            throw new TranslationError(`Invalid translation response for ${pageMediaId}`);
+        }
+
+        // Check for immediate error or status failure.
+        if(response?.error != null)
+            throw new TranslationError(`Translation error for ${pageMediaId}: ${formatCotransError(response.error, response.error_id)}`);
+
+        if(isErrorStatus(response?.status))
+            throw new TranslationError(`Translation error for ${pageMediaId}: ${formatCotransError(response.status, response.error_id)}`);
+
+        // Return cached result if present (live Cotrans returns response.result.translation_mask).
+        let cachedMask = response?.result?.translation_mask ?? response?.translation_mask;
+        if(typeof cachedMask === "string" && cachedMask.length > 0)
+        {
+            console.log(`Cached translation result for ${pageMediaId}: ${cachedMask}`);
+            return forceRetry ? freshMaskUrl(cachedMask) : cachedMask;
+        }
+
+        if(typeof response?.id !== "string" || response.id.length === 0)
+            throw new TranslationError(`Unexpected translation response for ${pageMediaId}: ${JSON.stringify(response)}`);
+
+        let maskUrl = await this._monitorTranslationTask(apiBase, response.id, pageMediaId);
+        return forceRetry ? freshMaskUrl(maskUrl) : maskUrl;
+    }
+
+    // Monitor a submitted Cotrans task via WebSocket, falling back to HTTP status polling
+    // if the socket goes idle, errors, or closes before a result arrives.
+    _monitorTranslationTask(apiBase, id, pageMediaId)
+    {
+        return new Promise((resolve, reject) => {
+            let ws = null;
+            let deadlineTimer = null;
+            let idleTimer = null;
+            let pollTimer = null;
+            let settled = false;
+            let polling = false;
+            let pollFailures = 0;
+
+            let taskId = encodeURIComponent(id);
+            let wsUrl = `${apiUrlToWsUrl(apiBase)}/task/${taskId}/event/v1`;
+            let statusUrl = `${apiBase}/task/${taskId}/status/v1`;
+
+            let closeSocket = () => {
+                if(ws == null)
+                    return;
+
+                ws.onmessage = null;
+                ws.onerror = null;
+                ws.onclose = null;
+                try {
+                    ws.close();
+                } catch { }
+                ws = null;
+            };
+
+            let cleanup = () => {
+                settled = true;
+                clearTimeout(deadlineTimer);
+                clearTimeout(idleTimer);
+                clearTimeout(pollTimer);
+                closeSocket();
+            };
+
+            let finish = (maskUrl) => {
+                if(settled)
+                    return;
+                cleanup();
+                console.log(`Translation result for ${pageMediaId}: ${maskUrl}`);
+                resolve(maskUrl);
+            };
+
+            let fail = (message) => {
+                if(settled)
+                    return;
+                cleanup();
+                reject(new TranslationError(message));
+            };
+
+            let receive = (data) => {
+                if(settled)
+                    return false;
+
+                if(data == null || typeof data !== "object")
+                    return false;
 
                 switch(data.type)
                 {
                 case "status":
-                    // console.log(`Translation status: ${data.status}`);
-                    continue;
+                    if(isErrorStatus(data.status))
+                    {
+                        fail(`Translation error for ${pageMediaId}: ${formatCotransError(data.status, data.error_id)}`);
+                        return true;
+                    }
+                    return true;
 
                 case "pending":
-                    // Our position in the queue changed.
-                    continue;
+                    return true;
 
                 case "result":
-                    console.log(`Translation result for ${pageMediaId}: ${data.result.translation_mask}`);
-                    return data.result.translation_mask;
+                    if(typeof data.result?.translation_mask === "string" && data.result.translation_mask.length > 0)
+                    {
+                        finish(data.result.translation_mask);
+                        return true;
+                    }
+                    return false;
 
                 case "error":
-                    throw new TranslationError(`Translation error for ${pageMediaId}: ${data.error}`);
+                    fail(`Translation error for ${pageMediaId}: ${formatCotransError(data.error || "error", data.error_id)}`);
+                    return true;
 
                 case "not_found":
-                    // The ID is unknown.  This is either a bug or a server problem.
-                    throw new TranslationError(`Translation error for ${pageMediaId}: ID not found`);
+                    fail(`Translation error for ${pageMediaId}: ${formatCotransError("not_found")}`);
+                    return true;
 
                 default:
-                    // Ignore messages that we don't understand.
-                    console.log(`Unknown translation queue message for ${pageMediaId}}:`, data);
-                    continue;
-                }        
+                    console.log(`Unknown translation queue message for ${pageMediaId}:`, data);
+                    return true;
+                }
+            };
+
+            let poll = async () => {
+                if(settled)
+                    return;
+
+                try {
+                    let text = await sendRequest({
+                        url: statusUrl,
+                        method: "GET",
+                        responseType: "text",
+                        headers: {
+                            "Cache-Control": "no-cache",
+                            "Pragma": "no-cache",
+                        },
+                    });
+                    if(settled)
+                        return;
+
+                    let msg = JSON.parse(text);
+                    if(!receive(msg))
+                        throw new Error("Invalid status response");
+                    pollFailures = 0;
+                } catch {
+                    if(settled)
+                        return;
+
+                    pollFailures += 1;
+                    if(pollFailures >= MaxPollFailures)
+                    {
+                        fail(`Could not read translation status for ${pageMediaId}. Please retry.`);
+                        return;
+                    }
+                }
+
+                if(!settled)
+                    pollTimer = setTimeout(poll, PollIntervalMs);
+            };
+
+            let startPolling = () => {
+                if(settled || polling)
+                    return;
+
+                polling = true;
+                clearTimeout(idleTimer);
+                closeSocket();
+                poll();
+            };
+
+            let resetIdleTimer = () => {
+                clearTimeout(idleTimer);
+                idleTimer = setTimeout(startPolling, SocketIdleTimeoutMs);
+            };
+
+            deadlineTimer = setTimeout(() => {
+                fail(`Translation timed out for ${pageMediaId}. Please retry.`);
+            }, StatusTimeoutMs);
+
+            try {
+                ws = new WebSocket(wsUrl);
+                ws.onmessage = (event) => {
+                    try {
+                        let data = JSON.parse(event.data);
+                        if(!receive(data))
+                        {
+                            startPolling();
+                            return;
+                        }
+                        if(!settled)
+                            resetIdleTimer();
+                    } catch {
+                        startPolling();
+                    }
+                };
+                ws.onerror = startPolling;
+                ws.onclose = startPolling;
+                resetIdleTimer();
+            } catch {
+                startPolling();
             }
-        } finally {
-            websocket.close();
-        }
+        });
     }
 
     async _preprocessImage(data)
     {
-        // We don't propagate the MIME type or URL here.  Figure out if this image is already a
-        // JPEG.  We'll reencode other images (PNG and GIF) to JPEG regardless of image size.
-        let u8 = new Uint8Array(data);
-        let isJpeg = u8[0] == 0xFF && u8[1] == 0xD8 && u8[2] == 0xFF && u8[3] == 0xE0;
+        let mime = detectImageMime(data);
+        let isJpeg = mime === "image/jpeg";
 
         // Load the image to get its resolution.
-        let blob = new Blob([data]);
+        let blob = new Blob([data], mime ? { type: mime } : undefined);
         let blobUrl = URL.createObjectURL(blob);
         try {
             let img = document.createElement("img");
@@ -486,23 +746,21 @@ export default class ImageTranslations extends EventTarget
 
             let result = await helpers.other.waitForImageLoad(img);
             if(result == "failed")
-            {
-                console.log(`Image load failed`);
-                return null;
-            }
+                throw new TranslationError("Failed to decode image for translation");
 
-            // Reduce the image dimensions to the max size.
+            // Reduce the image dimensions to the max size.  Cotrans accepts up to 4096px
+            // client-side so 2560px ("X") detection resolution is not throttled.
             let width = img.naturalWidth;
             let height = img.naturalHeight;
-            let maxSize = 2048;
+            let maxSize = 4096;
             let resizeBy = 1;
             resizeBy = Math.min(resizeBy, maxSize / width);
             resizeBy = Math.min(resizeBy, maxSize / height);
-            
-            // If this image is already a JPEG and doesn't need to be downscaled, just use
-            // the original image data.
+
+            // If this image is already a JPEG and doesn't need to be downscaled, wrap the
+            // original bytes in a typed Blob.
             if(resizeBy == 1 && isJpeg)
-                return data;
+                return new Blob([data], { type: "image/jpeg" });
 
             // Draw the image into a canvas.
             let canvas = document.createElement("canvas");
