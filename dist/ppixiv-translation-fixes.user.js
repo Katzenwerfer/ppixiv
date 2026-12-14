@@ -2,7 +2,7 @@
 // @name        ppixiv - Translation Fixes
 // @author      Katzenwerfer
 // @namespace   katzenwerfer-ppixiv
-// @version     1.0.1
+// @version     1.0.2
 // @description Companion fix for upstream ppixiv: fixes Cotrans image translation API compatibility, WebSocket polling fallback, caching/download bugs, and translation settings UI.
 // @match       https://www.pixiv.net/*
 // @run-at      document-start
@@ -42,6 +42,12 @@
 
     const DeprecatedEngineLabels = new Set(["GPT3.5", "Google", "Youdao", "Baidu", "Papago"]);
     const UnsupportedLanguageLabels = new Set(["Arabic", "Serbian", "Croatian"]);
+    const DirectionLabels = {
+        default: "Follow language",
+        auto: "Follow image",
+        h: "All horizontal",
+        v: "All vertical",
+    };
 
     const CotransErrorMessages = {
         "error-provider-quota": "Translation provider quota exhausted. Switch to GPT-6-luna in translation settings or retry later.",
@@ -204,7 +210,7 @@
 
         let translator = SupportedTranslators.has(settings.translator) ? settings.translator : "offline";
         let target_language = SupportedLanguages.has(settings.target_language) ? settings.target_language : "ENG";
-        let direction = SupportedDirections.has(settings.direction) ? settings.direction : "auto";
+        let direction = SupportedDirections.has(settings.direction) ? settings.direction : "default";
         let detector = SupportedDetectors.has(settings.detector) ? settings.detector : "default";
 
         return {
@@ -230,7 +236,7 @@
         if(settingName === "translation_language")
             return SupportedLanguages.has(value) ? value : "ENG";
         if(settingName === "translation_direction")
-            return SupportedDirections.has(value) ? value : "auto";
+            return SupportedDirections.has(value) ? value : "default";
         return value;
     }
 
@@ -385,7 +391,10 @@
     {
         let { settings } = ppixiv;
         if(settings.defaults)
+        {
             settings.defaults.translation_translator = "offline";
+            settings.defaults.translation_direction = "default";
+        }
 
         for(let key of ["translation_translator", "translation_size", "translation_language", "translation_direction"])
         {
@@ -405,21 +414,32 @@
         }
     }
 
-    function getActiveTranslationSize(ppixiv)
+    function isOverrideSettingsDialogOpen()
     {
-        let isOverrideDialog = false;
         for(let page of document.querySelectorAll(".settings-page"))
         {
             if(page.textContent?.includes("only affect this image"))
-            {
-                isOverrideDialog = true;
-                break;
-            }
+                return true;
         }
+        return false;
+    }
 
-        if(isOverrideDialog && ppixiv.app?.displayedMediaId != null)
-            return ppixiv.imageTranslations.getSettingForImage(ppixiv.app.displayedMediaId, "translation_size");
-        return ppixiv.settings.get("translation_size");
+    function getActiveTranslationSetting(ppixiv, settingName)
+    {
+        if(isOverrideSettingsDialogOpen() && ppixiv.app?.displayedMediaId != null)
+            return ppixiv.imageTranslations.getSettingForImage(ppixiv.app.displayedMediaId, settingName);
+        return ppixiv.settings.get(settingName);
+    }
+
+    function setActiveTranslationSetting(ppixiv, settingName, value)
+    {
+        if(isOverrideSettingsDialogOpen() && ppixiv.app?.displayedMediaId != null)
+        {
+            ppixiv.imageTranslations.setSettingForImage(ppixiv.app.displayedMediaId, settingName, value);
+            ppixiv.imageTranslations._callTranslationUrlsListeners?.();
+            return;
+        }
+        ppixiv.settings.set(settingName, value);
     }
 
     function patchSettingsDom(ppixiv)
@@ -477,17 +497,58 @@
             // Resolution dropdown: mark 2560x2560 as selected when size is "X".
             if(labels.has("1024x1024") && labels.has("2560x2560"))
             {
-                let activeSize = getActiveTranslationSize(ppixiv);
+                let activeSize = getActiveTranslationSetting(ppixiv, "translation_size");
                 if(activeSize === "X" || activeSize === "XL")
                 {
                     for(let [item, labelEl] of labelMap.entries())
                         item.classList.toggle("selected", labelEl.textContent?.trim() === "2560x2560");
                 }
             }
+
+            // Text direction dropdown: inject Follow language and align labels with Cotrans.
+            if((labels.has("Horizontal") || labels.has("All horizontal")) &&
+               (labels.has("Vertical") || labels.has("All vertical")))
+            {
+                if(!labels.has("Follow language") && !list.querySelector('[data-cotrans-direction="default"]'))
+                {
+                    let followItem = items[0].cloneNode(true);
+                    followItem.dataset.cotransDirection = "default";
+                    followItem.classList.remove("selected");
+                    let followLabel = followItem.querySelector(".label");
+                    if(followLabel)
+                        followLabel.textContent = DirectionLabels.default;
+                    followItem.addEventListener("click", () => {
+                        setActiveTranslationSetting(ppixiv, "translation_direction", "default");
+                        patchSettingsDom(ppixiv);
+                    });
+                    list.insertBefore(followItem, items[0]);
+                    if(followLabel)
+                        labelMap.set(followItem, followLabel);
+                }
+
+                for(let labelEl of labelMap.values())
+                {
+                    let text = labelEl.textContent?.trim();
+                    if(text === "Automatic" && labelEl.textContent !== DirectionLabels.auto)
+                        labelEl.textContent = DirectionLabels.auto;
+                    else if(text === "Horizontal" && labelEl.textContent !== DirectionLabels.h)
+                        labelEl.textContent = DirectionLabels.h;
+                    else if(text === "Vertical" && labelEl.textContent !== DirectionLabels.v)
+                        labelEl.textContent = DirectionLabels.v;
+                }
+
+                let activeDirection = getActiveTranslationSetting(ppixiv, "translation_direction");
+                let activeLabel = DirectionLabels[activeDirection];
+                if(activeLabel)
+                {
+                    for(let [item, labelEl] of labelMap.entries())
+                        item.classList.toggle("selected", labelEl.textContent?.trim() === activeLabel);
+                }
+            }
         }
 
         // Closed dropdown buttons inside settings pages: relabel Offline -> GPT-6-luna,
-        // Vietnames -> Vietnamese, and show 2560x2560 when size is "X".
+        // Vietnames -> Vietnamese, show 2560x2560 when size is "X", and align Text direction labels.
         for(let btn of document.querySelectorAll(".settings-page .menu-dropdown-button"))
         {
             let row = btn.closest(".menu-toggle");
@@ -507,11 +568,22 @@
             }
             else if(rowLabel === "Translation resolution")
             {
-                let activeSize = getActiveTranslationSize(ppixiv);
+                let activeSize = getActiveTranslationSetting(ppixiv, "translation_size");
                 if(activeSize === "X" || activeSize === "XL")
                 {
                     if(btnText !== "2560x2560")
                         btnLabel.textContent = "2560x2560";
+                    btn.classList.add("selected");
+                }
+            }
+            else if(rowLabel === "Text direction")
+            {
+                let activeDirection = getActiveTranslationSetting(ppixiv, "translation_direction");
+                let expectedLabel = DirectionLabels[activeDirection];
+                if(expectedLabel)
+                {
+                    if(btnText !== expectedLabel)
+                        btnLabel.textContent = expectedLabel;
                     btn.classList.add("selected");
                 }
             }
@@ -556,7 +628,7 @@
 
         let observer = new MutationObserver(schedulePatch);
         observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
-        for(let key of ["translation_translator", "translation_size", "translation_language"])
+        for(let key of ["translation_translator", "translation_size", "translation_language", "translation_direction"])
             ppixiv.settings.addEventListener(key, schedulePatch);
         patchSettingsDom(ppixiv);
     }
