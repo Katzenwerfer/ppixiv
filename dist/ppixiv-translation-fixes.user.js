@@ -2,7 +2,7 @@
 // @name        ppixiv - Translation Fixes
 // @author      Katzenwerfer
 // @namespace   katzenwerfer-ppixiv
-// @version     1.0.2
+// @version     1.1.0
 // @description Companion fix for upstream ppixiv: fixes Cotrans image translation API compatibility, WebSocket polling fallback, caching/download bugs, and translation settings UI.
 // @match       https://www.pixiv.net/*
 // @run-at      document-start
@@ -97,57 +97,32 @@
 
     // --- Self-contained helpers (upstream `helpers` is module-scoped) ---
 
-    const mediaIdCache = new Map();
-
-    function splitId(id)
-    {
-        if(id == null)
-            return {};
-        let parts = String(id).split(":");
-        let type = parts.length < 2 ? "illust" : parts[0];
-        let actualId = parts.length < 2 ? String(id) : parts.slice(1).join(":");
-        return { type, id: actualId };
-    }
-
     function parseMediaId(mediaId)
     {
-        let cached = mediaIdCache.get(mediaId);
-        if(cached != null)
-            return { type: cached.type, id: cached.id, page: cached.page };
+        let raw = String(mediaId ?? "");
+        let colonIdx = raw.indexOf(":");
+        let type = colonIdx === -1 ? "illust" : raw.slice(0, colonIdx);
+        let actualId = colonIdx === -1 ? raw : raw.slice(colonIdx + 1);
+        if(type !== "illust")
+            return { type, id: actualId, page: 0 };
 
-        let { type, id } = splitId(mediaId);
-        let result;
-        if(type !== "illust" || String(mediaId).indexOf("-") === -1)
-        {
-            result = { type, id, page: 0 };
-        }
-        else
-        {
-            let parts = id.split("-");
-            result = { type, id: parts[0], page: parseInt(parts[1], 10) || 0 };
-        }
-        mediaIdCache.set(mediaId, result);
-        return { type: result.type, id: result.id, page: result.page };
-    }
+        let dashIdx = actualId.indexOf("-");
+        if(dashIdx === -1)
+            return { type, id: actualId, page: 0 };
 
-    function encodeMediaId({ type, id, page=null }={})
-    {
-        if(type === "illust")
-        {
-            if(page == null)
-                page = 0;
-            id += "-" + page;
-        }
-        return type + ":" + id;
+        return {
+            type,
+            id: actualId.slice(0, dashIdx),
+            page: parseInt(actualId.slice(dashIdx + 1), 10) || 0,
+        };
     }
 
     function getMediaIdForPage(mediaId, page=0)
     {
         if(mediaId == null)
             return null;
-        let parsed = parseMediaId(mediaId);
-        parsed.page = page;
-        return encodeMediaId(parsed);
+        let { type, id } = parseMediaId(mediaId);
+        return type === "illust" ? `${type}:${id}-${page ?? 0}` : `${type}:${id}`;
     }
 
     function getMediaIdFirstPage(mediaId)
@@ -158,18 +133,7 @@
     function toIllustIdAndPage(mediaId)
     {
         let { type, id, page } = parseMediaId(mediaId);
-        if(type !== "illust")
-            return [mediaId, 0];
-        return [id, page];
-    }
-
-    function adjustImageUrlHostname(url)
-    {
-        let parsed = new URL(url);
-        if(parsed.hostname !== "i.pximg.net")
-            return parsed;
-        parsed.hostname = "i.pximg.net";
-        return parsed;
+        return type === "illust" ? [id, page] : [mediaId, 0];
     }
 
     function sleep(ms)
@@ -216,17 +180,6 @@
         return new Promise((resolve) => {
             canvas.toBlob((blob) => resolve(blob), type, quality);
         });
-    }
-
-    function setLoadingIndicator(show)
-    {
-        let dataset = document.documentElement?.dataset;
-        if(!dataset)
-            return;
-        if(show)
-            dataset.loadingTranslation = "true";
-        else
-            delete dataset.loadingTranslation;
     }
 
     // --- Cotrans API helpers ---
@@ -558,15 +511,11 @@
             return origSetSettingForImage(mediaId, settingName, normalizeSettingValue(settingName, value));
         };
 
-        it._refreshTranslationIndicator = function() {
-            let showLoadingIndicator = this._displayedMediaId != null &&
-                this.getTranslationsEnabled(this._displayedMediaId) &&
-                !this._translations.has(this._getIdForMediaId(this._displayedMediaId));
-            setLoadingIndicator(showLoadingIndicator);
-        };
-
+        let origCallTranslationUrlsListeners = it._callTranslationUrlsListeners?.bind(it);
         it._callTranslationUrlsListeners = function() {
-            this._refreshTranslationIndicator();
+            this._refreshTranslationIndicator?.();
+            if(origCallTranslationUrlsListeners)
+                return origCallTranslationUrlsListeners();
             this.dispatchEvent(new Event("translation-urls-changed"));
         };
 
@@ -869,7 +818,6 @@
             let settings = normalizeTranslationSettings(rawSettings ?? this._settingsForImage(mediaInfo.mediaId));
             let { size, translator, direction, detector, target_language, forceLowRes } = settings;
             let { url } = mediaInfo.getMainImageUrl(page, { forceLowRes });
-            url = adjustImageUrlHostname(url);
 
             let file = await downloadPixivImage(url);
             if(!forceLowRes)
