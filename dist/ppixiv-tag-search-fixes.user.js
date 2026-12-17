@@ -2,7 +2,7 @@
 // @name        ppixiv - Tag Search Fixes
 // @author      Katzenwerfer
 // @namespace   katzenwerfer-ppixiv
-// @version     1.1.0
+// @version     1.2.0
 // @description Companion fix for upstream ppixiv: safely clear recent tag searches, delete tag folders, and add tag sections.
 // @match       https://www.pixiv.net/*
 // @run-at      document-start
@@ -12,6 +12,25 @@
 (() => {
     if(window.top !== window.self)
         return;
+
+    function getRecentTags(ppixiv)
+    {
+        return (ppixiv.settings.get("recent-tag-searches") || []).filter((x) => x != null);
+    }
+
+    function findConfirmPrompt(dropdown)
+    {
+        if(typeof dropdown?.ancestors !== "function")
+            return null;
+
+        for(let ancestor of dropdown.ancestors())
+        {
+            if(typeof ancestor?.confirmPrompt === "function")
+                return ancestor;
+        }
+
+        return null;
+    }
 
     function findGroupRange(recentTags, groupName)
     {
@@ -70,7 +89,7 @@
         if(!ppixiv?.settings)
             return;
 
-        let recentTags = (ppixiv.settings.get("recent-tag-searches") || []).filter((x) => x != null);
+        let recentTags = getRecentTags(ppixiv);
         if(findGroupRange(recentTags, label)[0] !== -1)
         {
             ppixiv.message?.show(`Group "${label}" already exists`);
@@ -87,6 +106,71 @@
         let newSection = dropdown._getSectionHeaderForGroup?.(label);
         if(newSection != null)
             dropdown._scrollEntryIntoView?.(newSection);
+    }
+
+    async function handleDeleteSection(e, deleteButton, tagSection, ppixiv)
+    {
+        let hasGroupName = "groupName" in tagSection;
+        let isRecents = tagSection.classList.contains("recents");
+        let groupName = hasGroupName
+            ? tagSection.groupName
+            : (isRecents ? null : tagSection.dataset.group);
+        if(!hasGroupName && !isRecents && groupName == null)
+            return;
+
+        let recentTags = getRecentTags(ppixiv);
+        let [startIdx, endIdx] = findGroupRange(recentTags, groupName);
+        let count = startIdx === -1 ? 0 : endIdx - startIdx;
+        let tagCount = groupName == null ? count : count - 1;
+
+        let confirmHost = null;
+        if(tagCount > 0)
+        {
+            let dropdown = deleteButton.closest(".search-history.input-dropdown")?.widget;
+            confirmHost = findConfirmPrompt(dropdown);
+            if(!confirmHost)
+                return;
+        }
+
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+
+        if(startIdx === -1 || count === 0)
+            return;
+
+        if(tagCount > 0)
+        {
+            let header, text = null;
+            if(groupName == null)
+                header = `Clear ${tagCount} recent ${tagCount === 1 ? "search" : "searches"}?`;
+            else
+            {
+                header = "Delete tag group";
+                text = `This group contains ${tagCount} ${tagCount === 1 ? "tag" : "tags"}.\n\nDelete this group and all tags inside it?  This can't be undone.`;
+            }
+
+            let result = await confirmHost.confirmPrompt({ header, text });
+            if(!result)
+                return;
+
+            recentTags = getRecentTags(ppixiv);
+            [startIdx, endIdx] = findGroupRange(recentTags, groupName);
+            if(startIdx === -1)
+                return;
+            count = endIdx - startIdx;
+            if(count === 0)
+                return;
+        }
+
+        recentTags.splice(startIdx, count);
+        ppixiv.settings.set("recent-tag-searches", recentTags);
+        window.dispatchEvent(new Event("recent-tag-searches-changed"));
+
+        if(groupName == null)
+            ppixiv.message?.show("Recent searches cleared");
+        else
+            ppixiv.message?.show(`Group "${groupName}" deleted`);
     }
 
     function onDocumentClick(e)
@@ -118,43 +202,7 @@
            tagSection.classList.contains("create-section-button"))
             return;
 
-        let isRecents = tagSection.classList.contains("recents");
-        let groupName = isRecents ? null : tagSection.dataset.group;
-        if(!isRecents && groupName == null)
-            return;
-
-        e.preventDefault();
-        e.stopPropagation();
-        e.stopImmediatePropagation();
-
-        let recentTags = (ppixiv.settings.get("recent-tag-searches") || []).filter((x) => x != null);
-        let [startIdx, endIdx] = findGroupRange(recentTags, groupName);
-        if(startIdx === -1)
-            return;
-
-        let count = endIdx - startIdx;
-        if(count === 0)
-            return;
-
-        let tagCount = groupName == null ? count : count - 1;
-        if(tagCount > 0)
-        {
-            let promptText = groupName == null
-                ? `Clear ${tagCount} recent ${tagCount === 1 ? "search" : "searches"}?`
-                : `Delete tag group "${groupName}"?\n\nThis group contains ${tagCount} ${tagCount === 1 ? "tag" : "tags"}. This can't be undone.`;
-
-            if(!window.confirm(promptText))
-                return;
-        }
-
-        recentTags.splice(startIdx, count);
-        ppixiv.settings.set("recent-tag-searches", recentTags);
-        window.dispatchEvent(new Event("recent-tag-searches-changed"));
-
-        if(groupName == null)
-            ppixiv.message?.show("Recent searches cleared");
-        else
-            ppixiv.message?.show(`Group "${groupName}" deleted`);
+        handleDeleteSection(e, deleteButton, tagSection, ppixiv);
     }
 
     window.addEventListener("click", onDocumentClick, true);
