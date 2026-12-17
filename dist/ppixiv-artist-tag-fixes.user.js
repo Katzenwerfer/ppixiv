@@ -14,6 +14,7 @@
         return;
 
     const nativeSetTimeout = window.setTimeout;
+    const nativeFetch = window.fetch.bind(window);
 
     function getTypeForUrl(dataSource) {
         const viewingType = dataSource?.viewingType;
@@ -37,7 +38,8 @@
     }
 
     async function fetchPixivJson(url) {
-        const response = await fetch(url, {
+        const fetchFn = window.realFetch || nativeFetch;
+        const response = await fetchFn(url, {
             credentials: "same-origin",
             headers: { Accept: "application/json" },
         });
