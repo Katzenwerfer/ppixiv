@@ -2020,6 +2020,28 @@ body.hide-r18g .r18g { display: none; }
         left: auto;
         right: 0px;
     }
+
+    .tag-entry {
+        gap: 0.75em;
+
+        > .label-box {
+            min-width: 0;
+            flex: 1 1 auto;
+            overflow: hidden;
+
+            > .label {
+                overflow: hidden;
+                text-overflow: ellipsis;
+            }
+        }
+
+        > .tag-count {
+            flex: 0 0 auto;
+            margin-left: auto;
+            opacity: 0.65;
+            font-size: 0.85em;
+        }
+    }
 }
 
 // The search edit and search history boxes:

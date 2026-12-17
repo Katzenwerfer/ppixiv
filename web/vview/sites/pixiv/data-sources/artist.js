@@ -375,12 +375,6 @@ class UI extends Widget
 
             addTagLink(tagInfo)
             {
-                // Skip tags with very few posts.  This list includes every tag the author
-                // has ever used, and ends up being pages long with tons of tags that were
-                // only used once.  Always include recently-used tags.
-                if(tagInfo.tag != "All" && tagInfo.cnt < 5 && !tagInfo.recent)
-                    return;
-
                 let tag = tagInfo.tag;
                 let translatedTag = tag;
                 if(dataSource.translatedTags && dataSource.translatedTags[tag])
@@ -396,11 +390,21 @@ class UI extends Widget
                 let a = helpers.createBoxLink({
                     label: translatedTag,
                     classes,
-                    popup: tagInfo?.cnt,
                     link: "#",
                     asElement: true,
                     dataType: "artist-tag",
                 });
+
+                if(translatedTag != tag)
+                    a.title = tag;
+
+                if(tag != "All" && tagInfo.cnt != null)
+                {
+                    let countSpan = document.createElement("span");
+                    countSpan.className = "tag-count";
+                    countSpan.innerText = tagInfo.cnt;
+                    a.appendChild(countSpan);
+                }
 
                 dataSource.setItem(a, { urlFormat, fields: {"/tag": tag != "All"? tag:null} });
 
