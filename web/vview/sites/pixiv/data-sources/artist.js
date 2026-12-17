@@ -346,10 +346,121 @@ class UI extends Widget
 
         class TagDropdown extends TagDropdownWidget
         {
+            constructor({onCloseRequested=null, ...options})
+            {
+                super(options);
+                this.onCloseRequested = onCloseRequested;
+            }
+
+            _ensureStructure()
+            {
+                if(this.tagList)
+                    return;
+
+                this.root.classList.add("artist-tag-dropdown");
+                this.root.classList.remove("vertical-list");
+
+                let searchBox = document.createElement("div");
+                searchBox.className = "artist-tag-search-box keep-menu-open";
+
+                this.searchInput = document.createElement("input");
+                this.searchInput.type = "search";
+                this.searchInput.className = "artist-tag-search-input";
+                this.searchInput.placeholder = "Filter tags...";
+                this.searchInput.autocomplete = "off";
+                this.searchInput.spellcheck = false;
+                searchBox.appendChild(this.searchInput);
+
+                this.tagList = document.createElement("div");
+                this.tagList.className = "artist-tag-list vertical-list";
+
+                this.emptyMessage = document.createElement("div");
+                this.emptyMessage.className = "artist-tag-empty";
+                this.emptyMessage.innerText = "No matching tags";
+                this.emptyMessage.hidden = true;
+
+                this.root.appendChild(searchBox);
+                this.root.appendChild(this.tagList);
+
+                helpers.inputHandler(this.searchInput, (e) => {
+                    e.preventDefault();
+                    this._activateFirstVisibleTag();
+                });
+
+                this.searchInput.addEventListener("keydown", (e) => {
+                    if(e.key == "Escape")
+                    {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        if(this.searchInput.value)
+                        {
+                            this.searchInput.value = "";
+                            this.applyFilter();
+                        }
+                        else
+                        {
+                            this.onCloseRequested?.();
+                        }
+                    }
+                });
+
+                this.searchInput.addEventListener("input", () => this.applyFilter());
+            }
+
+            focusSearchInput()
+            {
+                this.searchInput?.focus();
+            }
+
+            _activateFirstVisibleTag()
+            {
+                for(let entry of this.tagList.querySelectorAll(".tag-entry"))
+                {
+                    if(!entry.hidden)
+                    {
+                        entry.click();
+                        break;
+                    }
+                }
+            }
+
+            applyFilter()
+            {
+                if(!this.tagList || !this.searchInput)
+                    return;
+
+                let query = this.searchInput.value.trim().toLowerCase();
+                let visibleCount = 0;
+
+                for(let entry of this.tagList.querySelectorAll(".tag-entry"))
+                {
+                    if(query == "")
+                    {
+                        entry.hidden = false;
+                        visibleCount++;
+                    }
+                    else if(entry.dataset.default)
+                    {
+                        entry.hidden = true;
+                    }
+                    else
+                    {
+                        let matches = (entry.dataset.searchText || "").includes(query);
+                        entry.hidden = !matches;
+                        if(matches)
+                            visibleCount++;
+                    }
+                }
+
+                this.emptyMessage.hidden = query == "" || visibleCount > 0;
+            }
+
             refreshTags()
             {
-                // Refresh the post tag list.
-                helpers.html.removeElements(this.root);
+                this._ensureStructure();
+
+                // Refresh the post tag list while preserving the search input.
+                helpers.html.removeElements(this.tagList);
 
                 if(dataSource.postTags != null)
                 {
@@ -363,7 +474,7 @@ class UI extends Widget
                     // If a tag is selected, fill in just that tag so the button text works.
                     let span = document.createElement("span");
                     span.innerText = "Loading...";
-                    this.root.appendChild(span);
+                    this.tagList.appendChild(span);
 
                     this.addTagLink({ tag: "All" });
 
@@ -371,16 +482,13 @@ class UI extends Widget
                     if(currentTag != null)
                         this.addTagLink({ tag: currentTag });
                 }
+
+                this.tagList.appendChild(this.emptyMessage);
+                this.applyFilter();
             }
 
             addTagLink(tagInfo)
             {
-                // Skip tags with very few posts.  This list includes every tag the author
-                // has ever used, and ends up being pages long with tons of tags that were
-                // only used once.  Always include recently-used tags.
-                if(tagInfo.tag != "All" && tagInfo.cnt < 5 && !tagInfo.recent)
-                    return;
-
                 let tag = tagInfo.tag;
                 let translatedTag = tag;
                 if(dataSource.translatedTags && dataSource.translatedTags[tag])
@@ -396,28 +504,51 @@ class UI extends Widget
                 let a = helpers.createBoxLink({
                     label: translatedTag,
                     classes,
-                    popup: tagInfo?.cnt,
                     link: "#",
                     asElement: true,
                     dataType: "artist-tag",
                 });
+
+                if(translatedTag != tag)
+                    a.title = tag;
+
+                a.dataset.searchText = [tag, translatedTag, tagInfo.tag_romaji, tagInfo.tag_yomigana]
+                    .filter(Boolean)
+                    .join("\n")
+                    .toLowerCase();
+
+                if(tag != "All" && tagInfo.cnt != null)
+                {
+                    let countSpan = document.createElement("span");
+                    countSpan.className = "tag-count";
+                    countSpan.innerText = tagInfo.cnt;
+                    a.appendChild(countSpan);
+                }
 
                 dataSource.setItem(a, { urlFormat, fields: {"/tag": tag != "All"? tag:null} });
 
                 if(tag == "All")
                     a.dataset["default"] = 1;
 
-                this.root.appendChild(a);
+                this.tagList.appendChild(a);
             };
         };
 
         this.tagDropdown = new DropdownMenuOpener({
             button: this.querySelector(".member-tags-button"),
-            createDropdown: ({...options}) => new TagDropdown({dataSource, ...options}),
+            createDropdown: ({...options}) => new TagDropdown({
+                dataSource,
+                onCloseRequested: () => { this.tagDropdown.visible = false; },
+                ...options,
+            }),
             onvisibilitychanged: (opener) => {
                 // Populate the tags dropdown if it's opened, so we don't load user tags for every user page.
-                if(opener.visible);
+                if(opener.visible)
+                {
                     dataSource.tagListOpened();
+                    if(!window.ppixiv?.mobile)
+                        opener.dropdown?.focusSearchInput();
+                }
             }
         });
     }
