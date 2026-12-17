@@ -101,13 +101,13 @@ export default class SavedSearchTags
     // If tag is null, just create group if it doesn't exist.
     static add(tag, { group=null, addToEnd=true }={})
     {
-        if(tag == null)
+        if(tag == null && group == null)
             throw new Error("tag must not be null");
 
-        if(this._disableAddingSearchTags || tag == "")
+        if(this._disableAddingSearchTags || tag == "" || (tag == null && group == ""))
             return;
 
-        let recentTags = ppixiv.settings.get("recent-tag-searches") || [];
+        let recentTags = this.data();
 
         // If tag is already in the list as a recent tag, remove it.
         if(tag != null)
@@ -129,7 +129,7 @@ export default class SavedSearchTags
         else
         {
             // Find or create the group header for this group.
-            let [startIdx, endIdx] = this._findGroupRange(group);
+            let [startIdx, endIdx] = this._findGroupRange(group, { data: recentTags });
             if(startIdx == -1)
             {
                 console.log(`Created tag group: ${group}`);
@@ -140,6 +140,8 @@ export default class SavedSearchTags
 
                 startIdx = endIdx = recentTags.length;
             }
+            else if(tag == null)
+                return;
     
             // If tag is null, we're just creating the group and not adding anything to it.
             if(tag != null)
