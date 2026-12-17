@@ -3,7 +3,7 @@
 // This needs GM.xmlHttpRequest to fetch Pixiv images and make API requests.  It won't
 // work in Safari, since it doesn't support @connect.
 
-import { helpers } from '/vview/misc/helpers.js';
+import { helpers, Timer } from '/vview/misc/helpers.js';
 import { downloadPixivImage, sendRequest } from '/vview/util/gm-download.js';
 import Widget from '/vview/widgets/widget.js';
 import { MenuOptionOptionsSetting, MenuOptionToggleSetting, MenuOptionToggle, MenuOptionRow, MenuOptionButton } from '/vview/widgets/menu-option.js';
@@ -12,22 +12,55 @@ import { MenuOptionOptionsSetting, MenuOptionToggleSetting, MenuOptionToggle, Me
 // for sanity we set a request limit.
 const MaxParallelTranslationRequests = 3;
 
-const SupportedLanguages = new Set([
-    "CHS", "CHT", "CSY", "NLD", "ENG", "FRA", "DEU", "HUN", "ITA", "JPN",
-    "KOR", "PLK", "PTB", "ROM", "RUS", "ESP", "TRK", "UKR", "VIN",
-]);
-const SupportedSizes = new Set(["S", "M", "L", "X"]);
-const SupportedTranslators = new Set(["offline", "deepl", "none"]);
-const SupportedDirections = new Set(["default", "auto", "h", "v"]);
+const TranslationLanguages = {
+    ENG: "English",
+    CHS: "Chinese (Simplified)",
+    CHT: "Chinese (Traditional)",
+    CSY: "Czech",
+    NLD: "Dutch",
+    FRA: "French",
+    DEU: "German",
+    HUN: "Hungarian",
+    ITA: "Italian",
+    JPN: "Japanese",
+    KOR: "Korean",
+    PLK: "Polish",
+    PTB: "Portuguese (Brazil)",
+    ROM: "Romanian",
+    RUS: "Russian",
+    ESP: "Spanish",
+    TRK: "Turkish",
+    UKR: "Ukrainian",
+    VIN: "Vietnamese",
+};
+const TranslationSizes = {
+    S: "1024x1024",
+    M: "1536x1536",
+    L: "2048x2048",
+    X: "2560x2560",
+};
+const TranslationTranslators = {
+    offline: "GPT-6-luna",
+    deepl: "DeepL",
+    none: "None (remove text)",
+};
+const TranslationDirections = {
+    default: "Follow language",
+    auto: "Follow image",
+    h: "All horizontal",
+    v: "All vertical",
+};
+
+const SupportedLanguages = new Set(Object.keys(TranslationLanguages));
+const SupportedSizes = new Set(Object.keys(TranslationSizes));
+const SupportedTranslators = new Set(Object.keys(TranslationTranslators));
+const SupportedDirections = new Set(Object.keys(TranslationDirections));
 const SupportedDetectors = new Set(["default", "ctd"]);
 
 const StatusTimeoutMs = 10 * 60 * 1000;
 const SocketIdleTimeoutMs = 15 * 1000;
 const PollIntervalMs = 2 * 1000;
 const MaxPollFailures = 5;
-
-const safeSetTimeout = (fn, ms) => (globalThis.realSetTimeout ?? setTimeout)(fn, ms);
-const safeClearTimeout = (id) => (globalThis.realClearTimeout ?? clearTimeout)(id);
 
 const CotransErrorMessages = {
     "error-provider-quota": "Translation provider quota exhausted. Switch to GPT-6-luna in translation settings or retry later.",
@@ -571,9 +604,6 @@ export default class ImageTranslations extends EventTarget
     {
         return new Promise((resolve, reject) => {
             let ws = null;
-            let deadlineTimer = null;
-            let idleTimer = null;
-            let pollTimer = null;
             let settled = false;
             let polling = false;
             let pollFailures = 0;
@@ -597,9 +627,9 @@ export default class ImageTranslations extends EventTarget
 
             let cleanup = () => {
                 settled = true;
-                safeClearTimeout(deadlineTimer);
-                safeClearTimeout(idleTimer);
-                safeClearTimeout(pollTimer);
+                deadlineTimer.clear();
+                idleTimer.clear();
+                pollTimer.clear();
                 closeSocket();
             };
 
@@ -617,6 +647,10 @@ export default class ImageTranslations extends EventTarget
                 cleanup();
                 reject(new TranslationError(message));
             };
+
+            let deadlineTimer = new Timer(() => {
+                fail(`Translation timed out for ${pageMediaId}. Please retry.`);
+            });
 
             let receive = (data) => {
                 if(settled)
@@ -694,27 +728,28 @@ export default class ImageTranslations extends EventTarget
                 }
 
                 if(!settled)
-                    pollTimer = safeSetTimeout(poll, PollIntervalMs);
+                    pollTimer.set(PollIntervalMs);
             };
+
+            let pollTimer = new Timer(poll);
 
             let startPolling = () => {
                 if(settled || polling)
                     return;
 
                 polling = true;
-                safeClearTimeout(idleTimer);
+                idleTimer.clear();
                 closeSocket();
                 poll();
             };
 
+            let idleTimer = new Timer(startPolling);
+
             let resetIdleTimer = () => {
-                safeClearTimeout(idleTimer);
-                idleTimer = safeSetTimeout(startPolling, SocketIdleTimeoutMs);
+                idleTimer.set(SocketIdleTimeoutMs);
             };
 
-            deadlineTimer = safeSetTimeout(() => {
-                fail(`Translation timed out for ${pageMediaId}. Please retry.`);
-            }, StatusTimeoutMs);
+            deadlineTimer.set(StatusTimeoutMs);
 
             try {
                 ws = new WebSocket(wsUrl);
@@ -1005,27 +1040,7 @@ function createTranslationSettingsWidget({ globalOptions, editOverrides })
                 setting: "translation_language",
                 settings,
                 label: "Language",
-                values: {
-                    ENG: "English",
-                    CHS: "Chinese (Simplified)",
-                    CHT: "Chinese (Traditional)",
-                    CSY: "Czech",
-                    NLD: "Dutch",
-                    FRA: "French",
-                    DEU: "German",
-                    HUN: "Hungarian",
-                    ITA: "Italian",
-                    JPN: "Japanese",
-                    KOR: "Korean",
-                    PLK: "Polish",
-                    PTB: "Portuguese (Brazil)",
-                    ROM: "Romanian",
-                    RUS: "Russian",
-                    ESP: "Spanish",
-                    TRK: "Turkish",
-                    UKR: "Ukrainian",
-                    VIN: "Vietnamese",
-                },
+                values: TranslationLanguages,
             });
         },
 
@@ -1035,11 +1050,7 @@ function createTranslationSettingsWidget({ globalOptions, editOverrides })
                 setting: "translation_translator",
                 settings,
                 label: "Translation engine",
-                values: {
-                    offline: "GPT-6-luna",
-                    deepl: "DeepL",
-                    none: "None (remove text)",
-                },
+                values: TranslationTranslators,
             });
         },
 
@@ -1058,12 +1069,7 @@ function createTranslationSettingsWidget({ globalOptions, editOverrides })
                 setting: "translation_size",
                 settings,
                 label: "Translation resolution",
-                values: {
-                    S: "1024x1024",
-                    M: "1536x1536",
-                    L: "2048x2048",
-                    X: "2560x2560",
-                },
+                values: TranslationSizes,
             });
         },
 
@@ -1073,12 +1079,7 @@ function createTranslationSettingsWidget({ globalOptions, editOverrides })
                 setting: "translation_direction",
                 settings,
                 label: "Text direction",
-                values: {
-                    default: "Follow language",
-                    auto: "Follow image",
-                    h: "All horizontal",
-                    v: "All vertical",
-                },
+                values: TranslationDirections,
             });
         },        
     
