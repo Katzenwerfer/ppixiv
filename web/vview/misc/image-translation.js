@@ -12,13 +12,49 @@ import { MenuOptionOptionsSetting, MenuOptionToggleSetting, MenuOptionToggle, Me
 // for sanity we set a request limit.
 const MaxParallelTranslationRequests = 3;
 
-const SupportedLanguages = new Set([
-    "CHS", "CHT", "CSY", "NLD", "ENG", "FRA", "DEU", "HUN", "ITA", "JPN",
-    "KOR", "PLK", "PTB", "ROM", "RUS", "ESP", "TRK", "UKR", "VIN",
-]);
-const SupportedSizes = new Set(["S", "M", "L", "X"]);
-const SupportedTranslators = new Set(["offline", "deepl", "none"]);
-const SupportedDirections = new Set(["default", "auto", "h", "v"]);
+const TranslationLanguages = {
+    ENG: "English",
+    CHS: "Chinese (Simplified)",
+    CHT: "Chinese (Traditional)",
+    CSY: "Czech",
+    NLD: "Dutch",
+    FRA: "French",
+    DEU: "German",
+    HUN: "Hungarian",
+    ITA: "Italian",
+    JPN: "Japanese",
+    KOR: "Korean",
+    PLK: "Polish",
+    PTB: "Portuguese (Brazil)",
+    ROM: "Romanian",
+    RUS: "Russian",
+    ESP: "Spanish",
+    TRK: "Turkish",
+    UKR: "Ukrainian",
+    VIN: "Vietnamese",
+};
+const TranslationSizes = {
+    S: "1024x1024",
+    M: "1536x1536",
+    L: "2048x2048",
+    X: "2560x2560",
+};
+const TranslationTranslators = {
+    offline: "GPT-6-luna",
+    deepl: "DeepL",
+    none: "None (remove text)",
+};
+const TranslationDirections = {
+    default: "Follow language",
+    auto: "Follow image",
+    h: "All horizontal",
+    v: "All vertical",
+};
+
+const SupportedLanguages = new Set(Object.keys(TranslationLanguages));
+const SupportedSizes = new Set(Object.keys(TranslationSizes));
+const SupportedTranslators = new Set(Object.keys(TranslationTranslators));
+const SupportedDirections = new Set(Object.keys(TranslationDirections));
 const SupportedDetectors = new Set(["default", "ctd"]);
 
 const StatusTimeoutMs = 10 * 60 * 1000;
@@ -1004,27 +1040,7 @@ function createTranslationSettingsWidget({ globalOptions, editOverrides })
                 setting: "translation_language",
                 settings,
                 label: "Language",
-                values: {
-                    ENG: "English",
-                    CHS: "Chinese (Simplified)",
-                    CHT: "Chinese (Traditional)",
-                    CSY: "Czech",
-                    NLD: "Dutch",
-                    FRA: "French",
-                    DEU: "German",
-                    HUN: "Hungarian",
-                    ITA: "Italian",
-                    JPN: "Japanese",
-                    KOR: "Korean",
-                    PLK: "Polish",
-                    PTB: "Portuguese (Brazil)",
-                    ROM: "Romanian",
-                    RUS: "Russian",
-                    ESP: "Spanish",
-                    TRK: "Turkish",
-                    UKR: "Ukrainian",
-                    VIN: "Vietnamese",
-                },
+                values: TranslationLanguages,
             });
         },
 
@@ -1034,11 +1050,7 @@ function createTranslationSettingsWidget({ globalOptions, editOverrides })
                 setting: "translation_translator",
                 settings,
                 label: "Translation engine",
-                values: {
-                    offline: "GPT-6-luna",
-                    deepl: "DeepL",
-                    none: "None (remove text)",
-                },
+                values: TranslationTranslators,
             });
         },
 
@@ -1057,12 +1069,7 @@ function createTranslationSettingsWidget({ globalOptions, editOverrides })
                 setting: "translation_size",
                 settings,
                 label: "Translation resolution",
-                values: {
-                    S: "1024x1024",
-                    M: "1536x1536",
-                    L: "2048x2048",
-                    X: "2560x2560",
-                },
+                values: TranslationSizes,
             });
         },
 
@@ -1072,12 +1079,7 @@ function createTranslationSettingsWidget({ globalOptions, editOverrides })
                 setting: "translation_direction",
                 settings,
                 label: "Text direction",
-                values: {
-                    default: "Follow language",
-                    auto: "Follow image",
-                    h: "All horizontal",
-                    v: "All vertical",
-                },
+                values: TranslationDirections,
             });
         },        
     
