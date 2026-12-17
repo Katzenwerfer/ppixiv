@@ -14,12 +14,15 @@
         return;
 
     const STYLE_ID = "ppixiv-artist-tag-filter-style";
+    const nativeCreateElement = document.createElement.bind(document);
 
     function ensureStyle() {
         if (document.getElementById(STYLE_ID))
             return;
 
-        const style = document.createElement("style");
+        const style = document.realCreateElement
+            ? document.realCreateElement("style")
+            : nativeCreateElement("style");
         style.id = STYLE_ID;
         style.textContent = `
 .data-source-tag-list .tag-entry {
