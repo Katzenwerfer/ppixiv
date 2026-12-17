@@ -416,7 +416,7 @@ class UI extends Widget
             createDropdown: ({...options}) => new TagDropdown({dataSource, ...options}),
             onvisibilitychanged: (opener) => {
                 // Populate the tags dropdown if it's opened, so we don't load user tags for every user page.
-                if(opener.visible);
+                if(opener.visible)
                     dataSource.tagListOpened();
             }
         });
