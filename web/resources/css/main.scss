@@ -2044,6 +2044,37 @@ body.hide-r18g .r18g { display: none; }
     }
 }
 
+.artist-tag-dropdown {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+
+    .artist-tag-search-box {
+        flex: 0 0 auto;
+        padding: 0.25em;
+        border-bottom: 1px solid rgba(255, 255, 255, 0.15);
+
+        input {
+            width: 100%;
+            box-sizing: border-box;
+            padding: 0.25em 0.5em;
+        }
+    }
+
+    .artist-tag-list {
+        flex: 1 1 auto;
+        min-height: 0;
+        overflow-x: hidden;
+        overflow-y: auto;
+    }
+
+    .artist-tag-empty {
+        padding: 0.5em 0.75em;
+        opacity: 0.65;
+        font-style: italic;
+    }
+}
+
 // The search edit and search history boxes:
 .input-dropdown {
     user-select: none;
