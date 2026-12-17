@@ -31,23 +31,52 @@
     const MaxPollFailures = 5;
     const BlankPngUrl = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVQI12NgYAAAAAMAASDVlMcAAAAASUVORK5CYII=";
 
-    const SupportedLanguages = new Set([
-        "CHS", "CHT", "CSY", "NLD", "ENG", "FRA", "DEU", "HUN", "ITA", "JPN",
-        "KOR", "PLK", "PTB", "ROM", "RUS", "ESP", "TRK", "UKR", "VIN",
-    ]);
-    const SupportedSizes = new Set(["S", "M", "L", "X"]);
-    const SupportedTranslators = new Set(["offline", "deepl", "none"]);
-    const SupportedDirections = new Set(["default", "auto", "h", "v"]);
-    const SupportedDetectors = new Set(["default", "ctd"]);
-
-    const DeprecatedEngineLabels = new Set(["GPT3.5", "Google", "Youdao", "Baidu", "Papago"]);
-    const UnsupportedLanguageLabels = new Set(["Arabic", "Serbian", "Croatian"]);
-    const DirectionLabels = {
-        default: "Follow language",
-        auto: "Follow image",
-        h: "All horizontal",
-        v: "All vertical",
+    const TranslationSettingOptions = {
+        translation_language: {
+            ENG: "English",
+            CHS: "Chinese (Simplified)",
+            CHT: "Chinese (Traditional)",
+            CSY: "Czech",
+            NLD: "Dutch",
+            FRA: "French",
+            DEU: "German",
+            HUN: "Hungarian",
+            ITA: "Italian",
+            JPN: "Japanese",
+            KOR: "Korean",
+            PLK: "Polish",
+            PTB: "Portuguese (Brazil)",
+            ROM: "Romanian",
+            RUS: "Russian",
+            ESP: "Spanish",
+            TRK: "Turkish",
+            UKR: "Ukrainian",
+            VIN: "Vietnamese",
+        },
+        translation_size: {
+            S: "1024x1024",
+            M: "1536x1536",
+            L: "2048x2048",
+            X: "2560x2560",
+        },
+        translation_translator: {
+            offline: "GPT-6-luna",
+            deepl: "DeepL",
+            none: "None (remove text)",
+        },
+        translation_direction: {
+            default: "Follow language",
+            auto: "Follow image",
+            h: "All horizontal",
+            v: "All vertical",
+        },
     };
+
+    const SupportedLanguages = new Set(Object.keys(TranslationSettingOptions.translation_language));
+    const SupportedSizes = new Set(Object.keys(TranslationSettingOptions.translation_size));
+    const SupportedTranslators = new Set(Object.keys(TranslationSettingOptions.translation_translator));
+    const SupportedDirections = new Set(Object.keys(TranslationSettingOptions.translation_direction));
+    const SupportedDetectors = new Set(["default", "ctd"]);
 
     const CotransErrorMessages = {
         "error-provider-quota": "Translation provider quota exhausted. Switch to GPT-6-luna in translation settings or retry later.",
@@ -414,199 +443,64 @@
         }
     }
 
-    function isOverrideSettingsDialogOpen()
+    function patchSettingsWidgets(ppixiv)
     {
-        for(let page of document.querySelectorAll(".settings-page"))
+        for(let el of document.querySelectorAll(".settings-page .menu-toggle"))
         {
-            if(page.textContent?.includes("only affect this image"))
-                return true;
-        }
-        return false;
-    }
-
-    function getActiveTranslationSetting(ppixiv, settingName)
-    {
-        if(isOverrideSettingsDialogOpen() && ppixiv.app?.displayedMediaId != null)
-            return ppixiv.imageTranslations.getSettingForImage(ppixiv.app.displayedMediaId, settingName);
-        return ppixiv.settings.get(settingName);
-    }
-
-    function setActiveTranslationSetting(ppixiv, settingName, value)
-    {
-        if(isOverrideSettingsDialogOpen() && ppixiv.app?.displayedMediaId != null)
-        {
-            ppixiv.imageTranslations.setSettingForImage(ppixiv.app.displayedMediaId, settingName, value);
-            ppixiv.imageTranslations._callTranslationUrlsListeners?.();
-            return;
-        }
-        ppixiv.settings.set(settingName, value);
-    }
-
-    function patchSettingsDom(ppixiv)
-    {
-        for(let list of document.querySelectorAll(".vertical-list"))
-        {
-            let items = [...list.querySelectorAll(".box-link")];
-            if(items.length === 0)
+            let widget = el.widget;
+            let optionsMap = widget && Object.prototype.hasOwnProperty.call(TranslationSettingOptions, widget.setting)
+                ? TranslationSettingOptions[widget.setting]
+                : null;
+            if(!optionsMap || typeof widget.opener?.createDropdown !== "function" || widget.__ppixivTranslationWidgetPatched)
                 continue;
 
-            let labelMap = new Map();
-            for(let item of items)
-            {
-                let labelEl = item.querySelector(".label");
-                if(labelEl)
-                    labelMap.set(item, labelEl);
-            }
+            widget.__ppixivTranslationWidgetPatched = true;
+            let origCreateDropdown = widget.opener.createDropdown.bind(widget.opener);
+            widget.opener.createDropdown = (...args) => {
+                let dropdown = origCreateDropdown(...args);
+                let templateItem = dropdown?.root?.querySelector(".box-link");
+                if(!templateItem)
+                    return dropdown;
 
-            let labels = new Set([...labelMap.values()].map((el) => el.textContent?.trim()));
-
-            // Engine dropdown: hide deprecated engines and relabel Offline -> GPT-6-luna.
-            if(labels.has("DeepL") && (labels.has("Offline") || labels.has("GPT-6-luna")))
-            {
-                for(let [item, labelEl] of labelMap.entries())
+                let currentValue = widget.value;
+                let newItems = [];
+                for(let [value, label] of Object.entries(optionsMap))
                 {
-                    let text = labelEl.textContent?.trim();
-                    if(DeprecatedEngineLabels.has(text))
-                    {
-                        item.hidden = true;
-                        if(item.style)
-                            item.style.display = "none";
-                    }
-                    else if(text === "Offline")
-                        labelEl.textContent = "GPT-6-luna";
-                }
-            }
-
-            // Language dropdown: hide unsupported languages and fix Vietnames typo.
-            if(labels.has("English") && labels.has("Japanese"))
-            {
-                for(let [item, labelEl] of labelMap.entries())
-                {
-                    let text = labelEl.textContent?.trim();
-                    if(UnsupportedLanguageLabels.has(text))
-                    {
-                        item.hidden = true;
-                        if(item.style)
-                            item.style.display = "none";
-                    }
-                    else if(text === "Vietnames")
-                        labelEl.textContent = "Vietnamese";
-                }
-            }
-
-            // Resolution dropdown: mark 2560x2560 as selected when size is "X".
-            if(labels.has("1024x1024") && labels.has("2560x2560"))
-            {
-                let activeSize = getActiveTranslationSetting(ppixiv, "translation_size");
-                if(activeSize === "X" || activeSize === "XL")
-                {
-                    for(let [item, labelEl] of labelMap.entries())
-                        item.classList.toggle("selected", labelEl.textContent?.trim() === "2560x2560");
-                }
-            }
-
-            // Text direction dropdown: inject Follow language and align labels with Cotrans.
-            if((labels.has("Horizontal") || labels.has("All horizontal")) &&
-               (labels.has("Vertical") || labels.has("All vertical")))
-            {
-                if(!labels.has("Follow language") && !list.querySelector('[data-cotrans-direction="default"]'))
-                {
-                    let followItem = items[0].cloneNode(true);
-                    followItem.dataset.cotransDirection = "default";
-                    followItem.classList.remove("selected");
-                    let followLabel = followItem.querySelector(".label");
-                    if(followLabel)
-                        followLabel.textContent = DirectionLabels.default;
-                    followItem.addEventListener("click", () => {
-                        setActiveTranslationSetting(ppixiv, "translation_direction", "default");
-                        patchSettingsDom(ppixiv);
+                    let link = templateItem.cloneNode(true);
+                    link.classList.toggle("selected", value === currentValue);
+                    let labelEl = link.querySelector(".label");
+                    if(labelEl)
+                        labelEl.textContent = label;
+                    link.addEventListener("click", () => {
+                        widget.value = value;
                     });
-                    list.insertBefore(followItem, items[0]);
-                    if(followLabel)
-                        labelMap.set(followItem, followLabel);
+                    newItems.push(link);
                 }
+                dropdown.root.replaceChildren(...newItems);
+                return dropdown;
+            };
 
-                for(let labelEl of labelMap.values())
-                {
-                    let text = labelEl.textContent?.trim();
-                    if(text === "Automatic" && labelEl.textContent !== DirectionLabels.auto)
-                        labelEl.textContent = DirectionLabels.auto;
-                    else if(text === "Horizontal" && labelEl.textContent !== DirectionLabels.h)
-                        labelEl.textContent = DirectionLabels.h;
-                    else if(text === "Vertical" && labelEl.textContent !== DirectionLabels.v)
-                        labelEl.textContent = DirectionLabels.v;
-                }
-
-                let activeDirection = getActiveTranslationSetting(ppixiv, "translation_direction");
-                let activeLabel = DirectionLabels[activeDirection];
-                if(activeLabel)
-                {
-                    for(let [item, labelEl] of labelMap.entries())
-                        item.classList.toggle("selected", labelEl.textContent?.trim() === activeLabel);
-                }
-            }
+            widget.refresh?.();
         }
 
-        // Closed dropdown buttons inside settings pages: relabel Offline -> GPT-6-luna,
-        // Vietnames -> Vietnamese, show 2560x2560 when size is "X", and align Text direction labels.
-        for(let btn of document.querySelectorAll(".settings-page .menu-dropdown-button"))
+        for(let el of document.querySelectorAll(".settings-page .box-link-row"))
         {
-            let row = btn.closest(".menu-toggle");
-            let rowLabel = row?.querySelector(":scope > .label-box > .label")?.textContent?.trim();
-            let btnLabel = btn.querySelector(".label");
-            if(!btnLabel)
+            let widget = el.widget;
+            if(!widget || widget.mediaId == null || typeof widget.refresh !== "function" || widget.__ppixivTranslationRetryPatched)
+                continue;
+            if(el.querySelector(".box-link .label")?.textContent?.trim() !== "Retry")
                 continue;
 
-            let btnText = btnLabel.textContent?.trim();
-            if(rowLabel === "Translation engine" && btnText === "Offline")
-            {
-                btnLabel.textContent = "GPT-6-luna";
-            }
-            else if(rowLabel === "Language" && btnText === "Vietnames")
-            {
-                btnLabel.textContent = "Vietnamese";
-            }
-            else if(rowLabel === "Translation resolution")
-            {
-                let activeSize = getActiveTranslationSetting(ppixiv, "translation_size");
-                if(activeSize === "X" || activeSize === "XL")
-                {
-                    if(btnText !== "2560x2560")
-                        btnLabel.textContent = "2560x2560";
-                    btn.classList.add("selected");
-                }
-            }
-            else if(rowLabel === "Text direction")
-            {
-                let activeDirection = getActiveTranslationSetting(ppixiv, "translation_direction");
-                let expectedLabel = DirectionLabels[activeDirection];
-                if(expectedLabel)
-                {
-                    if(btnText !== expectedLabel)
-                        btnLabel.textContent = expectedLabel;
-                    btn.classList.add("selected");
-                }
-            }
-        }
-
-        // Retry row: show the actual error message from ImageTranslations.
-        let mediaId = ppixiv.app?.displayedMediaId;
-        if(mediaId != null)
-        {
-            let error = ppixiv.imageTranslations.getTranslationError(mediaId);
-            if(error != null)
-            {
-                for(let row of document.querySelectorAll(".box-link-row"))
-                {
-                    let labelBox = row.querySelector(":scope > .label-box");
-                    let btnLabel = row.querySelector(".box-link .label");
-                    if(labelBox && btnLabel?.textContent?.trim() === "Retry")
-                    {
-                        labelBox.hidden = false;
-                        labelBox.textContent = error;
-                    }
-                }
-            }
+            widget.__ppixivTranslationRetryPatched = true;
+            let origRefresh = widget.refresh.bind(widget);
+            widget.refresh = () => {
+                origRefresh();
+                let error = ppixiv.imageTranslations.getTranslationError(widget.mediaId);
+                widget.visible = error != null;
+                if(error != null)
+                    widget.label = error;
+            };
+            widget.refresh();
         }
     }
 
@@ -622,15 +516,23 @@
             scheduled = true;
             queueMicrotask(() => {
                 scheduled = false;
-                patchSettingsDom(ppixiv);
+                patchSettingsWidgets(ppixiv);
             });
         };
 
         let observer = new MutationObserver(schedulePatch);
-        observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
-        for(let key of ["translation_translator", "translation_size", "translation_language", "translation_direction"])
-            ppixiv.settings.addEventListener(key, schedulePatch);
-        patchSettingsDom(ppixiv);
+        observer.observe(document.documentElement, { childList: true, subtree: true });
+        for(let key of Object.keys(TranslationSettingOptions))
+        {
+            ppixiv.settings.addEventListener(key, () => {
+                for(let el of document.querySelectorAll(".settings-page .menu-toggle"))
+                {
+                    if(el.widget?.setting === key)
+                        el.widget.refresh?.();
+                }
+            });
+        }
+        patchSettingsWidgets(ppixiv);
     }
 
     // --- Patch ppixiv.imageTranslations ---
