@@ -396,6 +396,10 @@ class TagSearchDropdownWidget extends widget
             let label = await this.textPrompt({ title: "Group name:" });
             if(label == null)
                 return; // cancelled
+
+            label = label.trim();
+            if(label == "")
+                return;
             
             // Group names identify the group, so don't allow adding a group that already exists.
             // SavedSearchTags.add won't allow this, but check so we can tell the user.
@@ -413,7 +417,8 @@ class TagSearchDropdownWidget extends widget
             // completed yet.  Force an update now so we can scroll the new group into view.
             await this._populateDropdown();
             let newSection = this._getSectionHeaderForGroup(label);
-            this._scrollEntryIntoView(newSection);
+            if(newSection)
+                this._scrollEntryIntoView(newSection);
             return;
         }
         
