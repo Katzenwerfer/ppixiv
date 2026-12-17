@@ -64,6 +64,24 @@ export default class DataSources_Artist extends DataSource
         return parts[3] || "artworks";
     }
 
+    _getTypeForUrl(args=null)
+    {
+        let viewingType = this.viewingType;
+        if(viewingType == "illustrations")
+            return "illusts";
+        if(viewingType == "manga")
+            return "manga";
+
+        // Fall back to the legacy ?type= query parameter when viewing /artworks.
+        let type = args?.query?.get("type");
+        if(type == "illust")
+            return "illusts";
+        if(type == "manga")
+            return "manga";
+
+        return "illustmanga";
+    }
+
     async loadPageInternal(page)
     {
         // We'll load translations for all tags if the tag dropdown is opened, but for now
@@ -105,14 +123,9 @@ export default class DataSources_Artist extends DataSource
         else
         {
             // We're filtering by tag.
-            let type = args.query.get("type");
-
             // For some reason, this API uses a random field in the URL for the type instead of a normal
             // query parameter.
-            let typeForUrl =
-                type == null? "illustmanga":
-                type == "illust"?"illusts":
-                "manga";
+            let typeForUrl = this._getTypeForUrl(args);
 
             let requestUrl = `/ajax/user/${this.viewingUserId}/${typeForUrl}/tag`;
             let result = await helpers.pixivRequest.get(requestUrl, {
@@ -244,15 +257,21 @@ export default class DataSources_Artist extends DataSource
 
     async getUserTags(userInfo)
     {
-        if(userInfo.frequentTags)
-            return Array.from(userInfo.frequentTags);
+        let typeForUrl = this._getTypeForUrl();
+        let cachedTags = userInfo.frequentTagsByType?.[typeForUrl] ??
+            (typeForUrl == "illustmanga"? userInfo.frequentTags:null);
+        if(cachedTags)
+            return Array.from(cachedTags);
 
-        let result = await helpers.pixivRequest.get("/ajax/user/" + userInfo.userId + "/illustmanga/tags", { all: "1"});
+        let result = await helpers.pixivRequest.get("/ajax/user/" + userInfo.userId + "/" + typeForUrl + "/tags", { all: "1"});
+        userInfo.frequentTagsByType ??= {};
         if(result.error)
         {
             console.error("Error fetching tags for user " + userInfo.userId + ": " + result.error);
-            userInfo.frequentTags = [];
-            return Array.from(userInfo.frequentTags);
+            userInfo.frequentTagsByType[typeForUrl] = [];
+            if(typeForUrl == "illustmanga")
+                userInfo.frequentTags = userInfo.frequentTagsByType[typeForUrl];
+            return Array.from(userInfo.frequentTagsByType[typeForUrl]);
         }
 
         // Sort most frequent tags first.
@@ -277,8 +296,10 @@ export default class DataSources_Artist extends DataSource
         ppixiv.tagTranslations.addTranslations(translations);
 
         // Cache the results on the user info.
-        userInfo.frequentTags = result.body;
-        return Array.from(userInfo.frequentTags);
+        userInfo.frequentTagsByType[typeForUrl] = result.body;
+        if(typeForUrl == "illustmanga")
+            userInfo.frequentTags = result.body;
+        return Array.from(userInfo.frequentTagsByType[typeForUrl]);
     }
 
     get pageTitle()
