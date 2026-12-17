@@ -2,8 +2,8 @@
 // @name        ppixiv - Tag Search Fixes
 // @author      Katzenwerfer
 // @namespace   katzenwerfer-ppixiv
-// @version     1.0.0
-// @description Companion fix for upstream ppixiv: safely clear recent tag searches or delete tag folders without confirmPrompt errors.
+// @version     1.1.0
+// @description Companion fix for upstream ppixiv: safely clear recent tag searches, delete tag folders, and add tag sections.
 // @match       https://www.pixiv.net/*
 // @run-at      document-start
 // @grant       none
@@ -47,6 +47,48 @@
         return [startIdx, recentTags.length];
     }
 
+    async function handleCreateSection(e, createSectionButton)
+    {
+        let dropdownElement = createSectionButton.closest(".search-history.input-dropdown");
+        let dropdown = dropdownElement?.widget;
+        if(!dropdown?.textPrompt)
+            return;
+
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+
+        let label = await dropdown.textPrompt({ title: "Group name:" });
+        if(label == null)
+            return;
+
+        label = label.trim();
+        if(label === "")
+            return;
+
+        let ppixiv = window.ppixiv;
+        if(!ppixiv?.settings)
+            return;
+
+        let recentTags = (ppixiv.settings.get("recent-tag-searches") || []).filter((x) => x != null);
+        if(findGroupRange(recentTags, label)[0] !== -1)
+        {
+            ppixiv.message?.show(`Group "${label}" already exists`);
+            return;
+        }
+
+        recentTags.push({ type: "section", name: label });
+        ppixiv.settings.set("recent-tag-searches", recentTags);
+        window.dispatchEvent(new Event("recent-tag-searches-changed"));
+
+        if(typeof dropdown._populateDropdown === "function")
+            await dropdown._populateDropdown();
+
+        let newSection = dropdown._getSectionHeaderForGroup?.(label);
+        if(newSection != null)
+            dropdown._scrollEntryIntoView?.(newSection);
+    }
+
     function onDocumentClick(e)
     {
         if(!(e.target instanceof Element))
@@ -55,6 +97,13 @@
         let ppixiv = window.ppixiv;
         if(!ppixiv?.settings)
             return;
+
+        let createSectionButton = e.target.closest(".search-history.input-dropdown.editing .create-section-button");
+        if(createSectionButton != null)
+        {
+            handleCreateSection(e, createSectionButton);
+            return;
+        }
 
         let deleteButton = e.target.closest(".search-history.input-dropdown.editing .tag-section .delete-entry");
         if(deleteButton == null)
