@@ -3,7 +3,7 @@
 // This needs GM.xmlHttpRequest to fetch Pixiv images and make API requests.  It won't
 // work in Safari, since it doesn't support @connect.
 
-import { helpers } from '/vview/misc/helpers.js';
+import { helpers, Timer } from '/vview/misc/helpers.js';
 import { downloadPixivImage, sendRequest } from '/vview/util/gm-download.js';
 import Widget from '/vview/widgets/widget.js';
 import { MenuOptionOptionsSetting, MenuOptionToggleSetting, MenuOptionToggle, MenuOptionRow, MenuOptionButton } from '/vview/widgets/menu-option.js';
@@ -25,9 +25,6 @@ const StatusTimeoutMs = 10 * 60 * 1000;
 const SocketIdleTimeoutMs = 15 * 1000;
 const PollIntervalMs = 2 * 1000;
 const MaxPollFailures = 5;
-
-const safeSetTimeout = (fn, ms) => (globalThis.realSetTimeout ?? setTimeout)(fn, ms);
-const safeClearTimeout = (id) => (globalThis.realClearTimeout ?? clearTimeout)(id);
 
 const CotransErrorMessages = {
     "error-provider-quota": "Translation provider quota exhausted. Switch to GPT-6-luna in translation settings or retry later.",
@@ -571,9 +568,6 @@ export default class ImageTranslations extends EventTarget
     {
         return new Promise((resolve, reject) => {
             let ws = null;
-            let deadlineTimer = null;
-            let idleTimer = null;
-            let pollTimer = null;
             let settled = false;
             let polling = false;
             let pollFailures = 0;
@@ -597,9 +591,9 @@ export default class ImageTranslations extends EventTarget
 
             let cleanup = () => {
                 settled = true;
-                safeClearTimeout(deadlineTimer);
-                safeClearTimeout(idleTimer);
-                safeClearTimeout(pollTimer);
+                deadlineTimer.clear();
+                idleTimer.clear();
+                pollTimer.clear();
                 closeSocket();
             };
 
@@ -617,6 +611,10 @@ export default class ImageTranslations extends EventTarget
                 cleanup();
                 reject(new TranslationError(message));
             };
+
+            let deadlineTimer = new Timer(() => {
+                fail(`Translation timed out for ${pageMediaId}. Please retry.`);
+            });
 
             let receive = (data) => {
                 if(settled)
@@ -694,27 +692,28 @@ export default class ImageTranslations extends EventTarget
                 }
 
                 if(!settled)
-                    pollTimer = safeSetTimeout(poll, PollIntervalMs);
+                    pollTimer.set(PollIntervalMs);
             };
+
+            let pollTimer = new Timer(poll);
 
             let startPolling = () => {
                 if(settled || polling)
                     return;
 
                 polling = true;
-                safeClearTimeout(idleTimer);
+                idleTimer.clear();
                 closeSocket();
                 poll();
             };
 
+            let idleTimer = new Timer(startPolling);
+
             let resetIdleTimer = () => {
-                safeClearTimeout(idleTimer);
-                idleTimer = safeSetTimeout(startPolling, SocketIdleTimeoutMs);
+                idleTimer.set(SocketIdleTimeoutMs);
             };
 
-            deadlineTimer = safeSetTimeout(() => {
-                fail(`Translation timed out for ${pageMediaId}. Please retry.`);
-            }, StatusTimeoutMs);
+            deadlineTimer.set(StatusTimeoutMs);
 
             try {
                 ws = new WebSocket(wsUrl);
