@@ -192,6 +192,10 @@ class TagSearchDropdownWidget extends widget
         window.addEventListener("pp:popstate", this._selectCurrentSearch, { signal: this.shutdownSignal });
 
         this.root.addEventListener("click", this._dropdownClick);
+        this.root.addEventListener("dragstart", (e) => {
+            if(this.editing)
+                e.preventDefault();
+        });
 
         this._currentAutocompleteResults = {};
 
