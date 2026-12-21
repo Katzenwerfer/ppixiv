@@ -2118,6 +2118,10 @@ body.hide-r18g .r18g { display: none; }
             .edit-button {
                 display: none;
             }
+
+            .drag-handle {
+                touch-action: none;
+            }
    
             .search {
                 flex: 1;
