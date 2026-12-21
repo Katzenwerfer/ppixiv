@@ -70,6 +70,10 @@ export default class TouchListener extends Actor
     {
         let isPressed = event.type == "pointerdown";
 
+        // Only listen for primary button presses (left-click / touch / pen).
+        if(isPressed && event.button != 0)
+            return;
+
         // Stop if this doesn't change the state of this pointer.
         if(this.pressedPointerIds.has(event.pointerId) == isPressed)
             return;
