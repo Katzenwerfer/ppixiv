@@ -2,7 +2,7 @@
 // @name        ppixiv - Translation Fixes
 // @author      Katzenwerfer
 // @namespace   katzenwerfer-ppixiv
-// @version     1.1.0
+// @version     1.1.1
 // @description Companion fix for upstream ppixiv: fixes Cotrans image translation API compatibility, WebSocket polling fallback, caching/download bugs, and translation settings UI.
 // @match       https://www.pixiv.net/*
 // @run-at      document-start
@@ -372,11 +372,8 @@
     function migrateSettings(ppixiv)
     {
         let { settings } = ppixiv;
-        if(settings.defaults)
-        {
-            settings.defaults.translation_translator = "offline";
-            settings.defaults.translation_direction = "default";
-        }
+        settings.defaults.translation_translator = "offline";
+        settings.defaults.translation_direction = "default";
 
         for(let key of ["translation_translator", "translation_size", "translation_language", "translation_direction"])
         {
@@ -433,7 +430,7 @@
                 return dropdown;
             };
 
-            widget.refresh?.();
+            widget.refresh();
         }
 
         for(let el of document.querySelectorAll(".settings-page .box-link-row"))
@@ -459,7 +456,7 @@
 
     function installDomObserver(ppixiv)
     {
-        if(typeof MutationObserver === "undefined" || !document.documentElement)
+        if(!document.documentElement)
             return;
 
         let scheduled = false;
@@ -481,7 +478,7 @@
                 for(let el of document.querySelectorAll(".settings-page .menu-toggle"))
                 {
                     if(el.widget?.setting === key)
-                        el.widget.refresh?.();
+                        el.widget.refresh();
                 }
             });
         }
@@ -511,12 +508,10 @@
             return origSetSettingForImage(mediaId, settingName, normalizeSettingValue(settingName, value));
         };
 
-        let origCallTranslationUrlsListeners = it._callTranslationUrlsListeners?.bind(it);
+        let origCallTranslationUrlsListeners = it._callTranslationUrlsListeners.bind(it);
         it._callTranslationUrlsListeners = function() {
-            this._refreshTranslationIndicator?.();
-            if(origCallTranslationUrlsListeners)
-                return origCallTranslationUrlsListeners();
-            this.dispatchEvent(new Event("translation-urls-changed"));
+            this._refreshTranslationIndicator();
+            return origCallTranslationUrlsListeners();
         };
 
         it._checkTranslationQueue = function() {
