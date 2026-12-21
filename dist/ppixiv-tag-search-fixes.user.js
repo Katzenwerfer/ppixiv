@@ -2,7 +2,7 @@
 // @name        ppixiv - Tag Search Fixes
 // @author      Katzenwerfer
 // @namespace   katzenwerfer-ppixiv
-// @version     1.3.0
+// @version     1.3.1
 // @description Companion fix for upstream ppixiv: safely clear recent tag searches, delete tag folders, add tag sections, and fix saved tag drag-handle reordering.
 // @match       https://www.pixiv.net/*
 // @run-at      document-start
@@ -44,22 +44,22 @@
 
         const origConfirmDrag = dragger.confirmDrag;
         dragger.confirmDrag = (args) => {
-            if(args?.event?.button !== 0)
+            if(args.event.button !== 0)
                 return false;
 
-            return origConfirmDrag ? origConfirmDrag.call(dragger, args) : true;
+            return origConfirmDrag.call(dragger, args);
         };
 
         const origOnDragStart = dragger.ondragstart;
         dragger.ondragstart = (args) => {
-            let target = args?.event?.target;
+            let target = args.event.target;
             let entry = target instanceof Element
                 ? target.closest(".drag-handle")?.closest(".entry")
                 : null;
             if(entry == null)
                 return false;
 
-            return origOnDragStart ? origOnDragStart.call(dragger, args) : true;
+            return origOnDragStart.call(dragger, args);
         };
     }
 
@@ -70,7 +70,7 @@
 
     function findConfirmPrompt(dropdown)
     {
-        if(typeof dropdown?.ancestors !== "function")
+        if(!dropdown)
             return null;
 
         for(let ancestor of dropdown.ancestors())
@@ -150,23 +150,18 @@
         ppixiv.settings.set("recent-tag-searches", recentTags);
         window.dispatchEvent(new Event("recent-tag-searches-changed"));
 
-        if(typeof dropdown._populateDropdown === "function")
-            await dropdown._populateDropdown();
+        await dropdown._populateDropdown();
 
-        let newSection = dropdown._getSectionHeaderForGroup?.(label);
+        let newSection = dropdown._getSectionHeaderForGroup(label);
         if(newSection != null)
-            dropdown._scrollEntryIntoView?.(newSection);
+            dropdown._scrollEntryIntoView(newSection);
     }
 
     async function handleDeleteSection(e, deleteButton, tagSection, ppixiv)
     {
-        let hasGroupName = "groupName" in tagSection;
-        let isRecents = tagSection.classList.contains("recents");
-        let groupName = hasGroupName
-            ? tagSection.groupName
-            : (isRecents ? null : tagSection.dataset.group);
-        if(!hasGroupName && !isRecents && groupName == null)
+        if(!("groupName" in tagSection))
             return;
+        let groupName = tagSection.groupName;
 
         let recentTags = getRecentTags(ppixiv);
         let [startIdx, endIdx] = findGroupRange(recentTags, groupName);
