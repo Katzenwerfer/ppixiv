@@ -2,7 +2,7 @@
 // @name        ppixiv - Artist Tag Filter
 // @author      Katzenwerfer
 // @namespace   katzenwerfer-ppixiv
-// @version     1.0.0
+// @version     1.0.1
 // @description Companion enhancement for upstream ppixiv: show all artist tags with inline counts, original-tag tooltips, and a sticky real-time search input.
 // @match       https://www.pixiv.net/*
 // @run-at      document-start
@@ -115,6 +115,8 @@
 
         const { dataSource, tagDropdown } = ui;
         const tagEntryTemplate = createCleanTemplate(dropdown.root);
+        if (!tagEntryTemplate)
+            return dropdown;
 
         dropdown.root.classList.add("artist-tag-dropdown");
         dropdown.root.classList.remove("vertical-list");
@@ -201,21 +203,7 @@
             if (dataSource.translatedTags && dataSource.translatedTags[tag])
                 translatedTag = dataSource.translatedTags[tag];
 
-            let a;
-            if (tagEntryTemplate) {
-                a = tagEntryTemplate.cloneNode(true);
-            } else {
-                a = document.createElement("a");
-                a.className = "box-link tag-entry";
-                a.href = "#";
-                a.dataset.type = "artist-tag";
-                const labelBox = document.createElement("div");
-                labelBox.className = "label-box";
-                const label = document.createElement("span");
-                label.className = "label";
-                labelBox.appendChild(label);
-                a.appendChild(labelBox);
-            }
+            const a = tagEntryTemplate.cloneNode(true);
 
             const labelEl = a.querySelector(".label");
             if (labelEl)
@@ -304,8 +292,6 @@
     }
 
     function scanArtistButtons(root) {
-        if (!root?.querySelectorAll)
-            return;
         if (root.matches?.(".member-tags-button"))
             patchArtistUI(root);
         for (const button of root.querySelectorAll(".member-tags-button"))
