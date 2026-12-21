@@ -2,8 +2,8 @@
 // @name        ppixiv - Tag Search Fixes
 // @author      Katzenwerfer
 // @namespace   katzenwerfer-ppixiv
-// @version     1.2.0
-// @description Companion fix for upstream ppixiv: safely clear recent tag searches, delete tag folders, and add tag sections.
+// @version     1.3.0
+// @description Companion fix for upstream ppixiv: safely clear recent tag searches, delete tag folders, add tag sections, and fix saved tag drag-handle reordering.
 // @match       https://www.pixiv.net/*
 // @run-at      document-start
 // @grant       none
@@ -12,6 +12,56 @@
 (() => {
     if(window.top !== window.self)
         return;
+
+    const nativeCreateElement = document.createElement.bind(document);
+    const STYLE_ID = "ppixiv-tag-search-fixes-style";
+
+    function ensureDragHandleStyles()
+    {
+        if(document.getElementById(STYLE_ID) != null)
+            return;
+
+        let parent = document.head || document.documentElement;
+        if(!parent)
+            return;
+
+        let style = typeof document.realCreateElement === "function"
+            ? document.realCreateElement("style")
+            : nativeCreateElement("style");
+        style.id = STYLE_ID;
+        style.textContent = ".search-history.input-dropdown.editing .drag-handle { touch-action: none; }";
+        parent.appendChild(style);
+    }
+
+    function patchDropdownDragger(dropdown)
+    {
+        let dragger = dropdown?.dragger;
+        if(!dragger || dragger._ppixivDragFixPatched)
+            return;
+
+        dragger._ppixivDragFixPatched = true;
+        dragger.deferredStart = () => false;
+
+        const origConfirmDrag = dragger.confirmDrag;
+        dragger.confirmDrag = (args) => {
+            if(args?.event?.button !== 0)
+                return false;
+
+            return origConfirmDrag ? origConfirmDrag.call(dragger, args) : true;
+        };
+
+        const origOnDragStart = dragger.ondragstart;
+        dragger.ondragstart = (args) => {
+            let target = args?.event?.target;
+            let entry = target instanceof Element
+                ? target.closest(".drag-handle")?.closest(".entry")
+                : null;
+            if(entry == null)
+                return false;
+
+            return origOnDragStart ? origOnDragStart.call(dragger, args) : true;
+        };
+    }
 
     function getRecentTags(ppixiv)
     {
@@ -205,5 +255,34 @@
         handleDeleteSection(e, deleteButton, tagSection, ppixiv);
     }
 
+    function onDocumentDragStart(e)
+    {
+        if(!(e.target instanceof Element))
+            return;
+
+        if(e.target.closest(".search-history.input-dropdown.editing") != null)
+            e.preventDefault();
+    }
+
+    function onDocumentPointerDown(e)
+    {
+        if(!(e.target instanceof Element))
+            return;
+
+        let dropdownEl = e.target.closest(".search-history.input-dropdown.editing");
+        if(dropdownEl == null)
+            return;
+
+        ensureDragHandleStyles();
+        patchDropdownDragger(dropdownEl.widget);
+    }
+
+    if(document.readyState === "loading")
+        document.addEventListener("DOMContentLoaded", ensureDragHandleStyles, { once: true });
+    else
+        ensureDragHandleStyles();
+
     window.addEventListener("click", onDocumentClick, true);
+    window.addEventListener("dragstart", onDocumentDragStart, true);
+    window.addEventListener("pointerdown", onDocumentPointerDown, true);
 })();
