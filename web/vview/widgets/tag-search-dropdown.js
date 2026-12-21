@@ -226,6 +226,7 @@ class TagSearchDropdownWidget extends widget
             parent: this,
             name: "search-dragger",
             element: this.root,
+            deferredStart: () => false,
             confirmDrag: ({event}) => event.target.closest(".drag-handle") != null,
             ondragstart: (args) => this._ondragstart(args),
             ondrag: (args) => this._ondrag(args),
@@ -263,7 +264,9 @@ class TagSearchDropdownWidget extends widget
     {
         // Remember the tag we're dragging.
         let dragHandle = event.target.closest(".drag-handle");
-        let entry = dragHandle.closest(".entry");
+        let entry = dragHandle?.closest(".entry");
+        if(entry == null)
+            return false;
         this.draggingTag = entry.dataset.tag;
         return true;
     }
@@ -294,6 +297,8 @@ class TagSearchDropdownWidget extends widget
         }
 
         let entry = this._findTagEntry(this.draggingTag);
+        if(entry == null)
+            return;
 
         // Check downwards first, then upwards.
         let entryRect = entry.getBoundingClientRect();
