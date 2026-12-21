@@ -2,7 +2,7 @@
 // @name        ppixiv - Artist Tag Fixes
 // @author      Katzenwerfer
 // @namespace   katzenwerfer-ppixiv
-// @version     1.0.0
+// @version     1.0.1
 // @description Companion fix for upstream ppixiv: avoid reloading artist tags on dropdown close and scope artist tag results/lists by Works/Illusts/Manga.
 // @match       https://www.pixiv.net/*
 // @run-at      document-start
@@ -17,23 +17,10 @@
     const nativeFetch = window.fetch.bind(window);
 
     function getTypeForUrl(dataSource) {
-        const viewingType = dataSource?.viewingType;
-        if (viewingType === "illustrations")
+        if (dataSource.viewingType === "illustrations")
             return "illusts";
-        if (viewingType === "manga")
+        if (dataSource.viewingType === "manga")
             return "manga";
-
-        try {
-            const url = new URL(dataSource?.url || "", window.location?.origin || "https://www.pixiv.net");
-            const type = url.searchParams.get("type");
-            if (type === "illust")
-                return "illusts";
-            if (type === "manga")
-                return "manga";
-        } catch {
-            // Fall back to illustmanga if URL parsing fails.
-        }
-
         return "illustmanga";
     }
 
@@ -57,43 +44,38 @@
         proto.__artistTagViewingTypePatched = true;
 
         const origLoadPageInternal = proto.loadPageInternal;
-        if (typeof origLoadPageInternal === "function") {
-            proto.loadPageInternal = async function(page) {
-                const currentTag = this.currentTag;
-                const typeForUrl = getTypeForUrl(this);
-                if (currentTag == null || typeForUrl === "illustmanga")
-                    return origLoadPageInternal.call(this, page);
+        proto.loadPageInternal = async function(page) {
+            const currentTag = this.currentTag;
+            const typeForUrl = getTypeForUrl(this);
+            if (currentTag == null || typeForUrl === "illustmanga")
+                return origLoadPageInternal.call(this, page);
 
-                if (window.ppixiv?.tagTranslations) {
-                    this.translatedTags = await window.ppixiv.tagTranslations.getTranslations([currentTag], "en");
-                    this.callUpdateListeners?.();
+            this.translatedTags = await window.ppixiv.tagTranslations.getTranslations([currentTag], "en");
+            this.callUpdateListeners();
+
+            const userInfoPromise = this._loadUserInfo();
+            const params = new URLSearchParams({
+                tag: currentTag,
+                offset: String((page - 1) * 48),
+                limit: "48",
+            });
+            const result = await fetchPixivJson(`/ajax/user/${this.viewingUserId}/${typeForUrl}/tag?${params.toString()}`);
+
+            await userInfoPromise;
+
+            const works = result?.body?.works || [];
+            for (const item of works) {
+                if (this.userInfo) {
+                    item.userName = this.userInfo.name;
+                    item.profileImageUrl = this.userInfo.imageBig;
                 }
+            }
 
-                const userInfoPromise = this._loadUserInfo();
-                const params = new URLSearchParams({
-                    tag: currentTag,
-                    offset: String((page - 1) * 48),
-                    limit: "48",
-                });
-                const result = await fetchPixivJson(`/ajax/user/${this.viewingUserId}/${typeForUrl}/tag?${params.toString()}`);
+            const mediaIds = works.map((illustData) => `illust:${illustData.id}-0`);
+            await window.ppixiv.mediaCache.addMediaInfosPartial(works, "normal");
 
-                await userInfoPromise;
-
-                const works = result?.body?.works || [];
-                for (const item of works) {
-                    if (this.userInfo) {
-                        item.userName = this.userInfo.name;
-                        item.profileImageUrl = this.userInfo.imageBig;
-                    }
-                }
-
-                const mediaIds = works.map((illustData) => `illust:${illustData.id}-0`);
-                if (window.ppixiv?.mediaCache?.addMediaInfosPartial)
-                    await window.ppixiv.mediaCache.addMediaInfosPartial(works, "normal");
-
-                return { mediaIds };
-            };
-        }
+            return { mediaIds };
+        };
 
         proto.getUserTags = async function(userInfo) {
             const typeForUrl = getTypeForUrl(this);
@@ -123,7 +105,7 @@
                     translation: { en: tagInfo.tag_translation },
                 });
             }
-            window.ppixiv?.tagTranslations?.addTranslations?.(translations);
+            window.ppixiv.tagTranslations.addTranslations(translations);
 
             userInfo.frequentTagsByType[typeForUrl] = result.body;
             if (typeForUrl === "illustmanga")
@@ -179,8 +161,6 @@
     }
 
     function scanArtistButtons(root) {
-        if (!root?.querySelectorAll)
-            return;
         if (root.matches?.(".member-tags-button"))
             patchArtistUI(root);
         for (const button of root.querySelectorAll(".member-tags-button"))
